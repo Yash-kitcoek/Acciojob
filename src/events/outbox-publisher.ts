@@ -77,7 +77,8 @@ export class OutboxPublisher {
    */
   async requeueLostOrders(olderThanMs = this.RECOVERY_INTERVAL_MS): Promise<void> {
     const waiting = await Order.find({
-      status: OrderStatus.READY_FOR_DISPATCH,
+      status: OrderStatus.READY,
+      assignedRiderId: null,
       updatedAt: { $lt: new Date(Date.now() - olderThanMs) },
     })
       .select('_id')

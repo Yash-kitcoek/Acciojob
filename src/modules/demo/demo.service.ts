@@ -1,10 +1,10 @@
 import { randomUUID } from 'crypto';
-import jwt from 'jsonwebtoken';
 import { env } from '../../config/env';
 import { redis } from '../../config/redis';
 import { OutboxEvent } from '../../events/outbox.model';
+import { signToken } from '../../middleware/auth';
 import { AppError } from '../../shared/errors';
-import { JWTPayload, OrderStatus } from '../../shared/types';
+import { OrderStatus } from '../../shared/types';
 import { Assignment } from '../dispatch/assignment.model';
 import { assignmentService } from '../dispatch/assignment.service';
 import { DispatchAttempt } from '../dispatch/dispatch-attempt.model';
@@ -41,14 +41,6 @@ const CLAIM_SECONDS = 30;
 type Point = [number, number];
 const offsetBy = ([lng, lat]: Point, [dLng, dLat]: number[]): Point => [lng + dLng, lat + dLat];
 const geo = (coordinates: Point) => ({ type: 'Point' as const, coordinates });
-
-function sign(role: JWTPayload['role'], userId: string): string {
-  return jwt.sign({ userId, role }, env.JWT_SECRET, {
-    issuer: env.JWT_ISSUER,
-    audience: env.JWT_AUDIENCE,
-    expiresIn: '2h',
-  });
-}
 
 /** Deletes everything whose owner id starts with the prefix. */
 async function clear(prefix: string): Promise<void> {
@@ -89,8 +81,8 @@ export class DemoService {
       restaurant: center,
       destination: offsetBy(center, [0.014, -0.011]),
       locationTtlSeconds: env.LOCATION_TTL_SECONDS,
-      customerToken: sign('customer', `${prefix}${randomUUID()}`),
-      restaurantToken: sign('restaurant', `${prefix}restaurant`),
+      customerToken: signToken('customer', `${prefix}${randomUUID()}`),
+      restaurantToken: signToken('restaurant', `${prefix}restaurant`),
       riders: riders.map((rider, i) => ({
         riderId: rider.id,
         name: rider.name,
@@ -100,7 +92,7 @@ export class DemoService {
         lastPingAt: rider.lastPingAt,
         totalCapacityUnits: rider.totalCapacityUnits,
         availableCapacityUnits: rider.availableCapacityUnits,
-        token: sign('rider', rider.id),
+        token: signToken('rider', rider.id),
       })),
     };
   }
@@ -141,10 +133,12 @@ export class DemoService {
     const order = (site: Point, capacityUnits: number) =>
       Order.create({
         customerId: owner,
+        restaurantId: owner,
+        total: 100,
         restaurantLocation: geo(site),
         deliveryLocation: geo(site),
         capacityUnits,
-        status: OrderStatus.READY_FOR_DISPATCH,
+        status: OrderStatus.READY,
       });
     const left = async (id: string) => (await Rider.findById(id))!.availableCapacityUnits;
     

@@ -12,7 +12,9 @@ const envSchema = z.object({
   JWT_ISSUER: z.string().default('tomato-live'),
   JWT_AUDIENCE: z.string().default('tomato-live-clients'),
   JWT_EXPIRES_IN: z.string().default('24h'),
-  LOCATION_TTL_SECONDS: z.string().transform(Number).default('15'),
+  PAYMENT_WEBHOOK_SECRET: z.string().min(16),
+  PAYMENT_WEBHOOK_TOLERANCE_SECONDS: z.string().transform(Number).default('300'),
+  LOCATION_TTL_SECONDS: z.string().transform(Number).default('60'),
   LOCATION_MAX_CLOCK_SKEW_SECONDS: z.string().transform(Number).default('30'),
   DISPATCH_INITIAL_RADIUS_METERS: z.string().transform(Number).default('3000'),
   DISPATCH_MAX_RADIUS_METERS: z.string().transform(Number).default('10000'),
@@ -26,8 +28,9 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   WORKER_CONCURRENCY: z.string().transform(Number).default('5'),
   RATE_LIMIT_WINDOW_MS: z.string().transform(Number).default('60000'),
+  ENABLE_EVAL_ACTORS: z.enum(['true', 'false']).default('false'),
   DEMO_MODE: z.enum(['true', 'false']).default('false'),
-  RATE_LIMIT_MAX_REQUESTS: z.string().transform(Number).default('100'),
+  RATE_LIMIT_MAX_REQUESTS: z.string().transform(Number).default('300'),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -3,7 +3,7 @@ import { Order } from '../orders/order.model';
 import { Rider } from '../riders/rider.model';
 import { Assignment } from './assignment.model';
 import { DispatchAttempt } from './dispatch-attempt.model';
-import { OrderStatus, AssignmentStatus } from '../../shared/types';
+import { AssignmentStatus, DispatchStatus, OrderStatus } from '../../shared/types';
 import { riderService } from '../riders/rider.service';
 import { trackingGateway } from '../tracking/tracking.gateway';
 import { logger } from '../../shared/logger';
@@ -37,7 +37,7 @@ export class AssignmentService {
         return { success: false, orderId, reason: 'Order not found' };
       }
       
-      if (order.status !== OrderStatus.READY_FOR_DISPATCH) {
+      if (order.status !== OrderStatus.READY) {
         return { success: false, orderId, reason: `Order status is ${order.status}` };
       }
       
@@ -125,8 +125,8 @@ export class AssignmentService {
           // Step 5: Update order
           // Conditional: the order may have been cancelled since it was loaded
           const orderUpdateResult = await Order.updateOne(
-            { _id: order._id, status: OrderStatus.READY_FOR_DISPATCH },
-            { status: OrderStatus.ASSIGNED, assignedRiderId: candidate._id.toString() },
+            { _id: order._id, status: OrderStatus.READY, assignedRiderId: null },
+            { dispatchStatus: DispatchStatus.ASSIGNED, assignedRiderId: candidate._id.toString() },
             { session }
           );
           
@@ -156,7 +156,7 @@ export class AssignmentService {
             riderId: candidate._id,
             reservedCapacity: order.capacityUnits,
           });
-          trackingGateway.broadcastOrderUpdate(orderId, OrderStatus.ASSIGNED);
+          trackingGateway.broadcastOrderUpdate(orderId, DispatchStatus.ASSIGNED);
           
           return {
             success: true,

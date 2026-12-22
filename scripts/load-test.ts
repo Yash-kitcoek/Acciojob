@@ -9,6 +9,7 @@ import { redis } from '../src/config/redis';
 import { Assignment } from '../src/modules/dispatch/assignment.model';
 import { Order } from '../src/modules/orders/order.model';
 import { orderService } from '../src/modules/orders/order.service';
+import { OrderStatus } from '../src/shared/types';
 import { Rider } from '../src/modules/riders/rider.model';
 
 const total = Number(process.argv[2] ?? 300);
@@ -45,13 +46,18 @@ async function main() {
     placed.push(
       (async () => {
         const point = () => ({ type: 'Point' as const, coordinates: near() });
-        const order = await orderService.createOrder({
+        const order = await Order.create({
           customerId: 'load',
+          restaurantId: 'load',
+          total: 100,
+          status: OrderStatus.ACCEPTED,
           restaurantLocation: point(),
           deliveryLocation: point(),
-          capacityUnits: 1,
         });
-        await orderService.markOrderReady(order.id);
+        await orderService.updateStatus(order.id, OrderStatus.READY, {
+          userId: 'load',
+          role: 'admin',
+        });
         readyAt.set(order.id, Date.now());
       })()
     );

@@ -23,7 +23,7 @@ describe('Dispatch', () => {
     const at = (lng: number) => ({ type: 'Point', coordinates: [lng, 18.5204] });
     await createRider({ location: at(73.8568), isOnline: false });
     await createRider({ location: at(73.8569), lastPingAt: new Date(Date.now() - 60000) });
-    await createRider({ location: at(73.857), availableCapacityUnits: 1 });
+    await createRider({ location: at(73.857), availableCapacityUnits: 0 });
     await createRider({ location: at(73.865) });
     const nearest = await createRider({ location: at(73.86) });
     const order = await createOrder();
@@ -54,7 +54,7 @@ describe('Dispatch', () => {
 
   it('queues a waiting order again when Redis lost its job', async () => {
     const lost = await createOrder();
-    const assigned = await createOrder({ status: OrderStatus.ASSIGNED });
+    const assigned = await createOrder({ assignedRiderId: 'rider-1' });
     const publisher = new OutboxPublisher();
 
     await publisher.requeueLostOrders(-1000);
@@ -72,7 +72,7 @@ describe('Dispatch', () => {
 
     // More tries than DISPATCH_RETRY_ATTEMPTS (5)
     await waitFor(async () => (await DispatchAttempt.countDocuments({ orderId: order.id })) > 5, 15000);
-    expect((await Order.findById(order.id))!.status).toBe(OrderStatus.READY_FOR_DISPATCH);
+    expect((await Order.findById(order.id))!.status).toBe(OrderStatus.READY);
 
     const rider = await createRider();
     await waitFor(

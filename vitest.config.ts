@@ -17,6 +17,8 @@ export default defineConfig({
       JWT_AUDIENCE: 'tomato-live-clients',
       DISPATCH_RETRY_BACKOFF_MS: '50',
       RATE_LIMIT_MAX_REQUESTS: '1000',
+      PAYMENT_WEBHOOK_SECRET: 'test-only-webhook-secret',
+      ENABLE_EVAL_ACTORS: 'true',
       DEMO_MODE: 'true',
       LOG_LEVEL: 'error',
     },

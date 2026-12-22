@@ -34,14 +34,23 @@ export function authenticate(req: AuthRequest, _res: Response, next: NextFunctio
   }
 }
 
-/** Customers see their own orders, riders the orders assigned to them. */
+export function signToken(role: JWTPayload['role'], userId: string): string {
+  return jwt.sign({ userId, role }, env.JWT_SECRET, {
+    issuer: env.JWT_ISSUER,
+    audience: env.JWT_AUDIENCE,
+    expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+  });
+}
+
+/** Customers and restaurants see their own orders, riders the orders assigned to them. */
 export function canViewOrder(
   user: JWTPayload,
-  order: { customerId: string; assignedRiderId?: string }
+  order: { customerId: string; restaurantId: string; assignedRiderId?: string }
 ): boolean {
   if (user.role === 'customer') return order.customerId === user.userId;
+  if (user.role === 'restaurant') return order.restaurantId === user.userId;
   if (user.role === 'rider') return order.assignedRiderId === user.userId;
-  return true;
+  return user.role === 'admin';
 }
 
 export function requireRole(...roles: JWTPayload['role'][]) {

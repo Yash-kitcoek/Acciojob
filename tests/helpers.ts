@@ -1,18 +1,19 @@
-import jwt from 'jsonwebtoken';
+import { createHmac } from 'crypto';
 import mongoose from 'mongoose';
 import { env } from '../src/config/env';
+import { signToken } from '../src/middleware/auth';
 import { Order } from '../src/modules/orders/order.model';
 import { Rider } from '../src/modules/riders/rider.model';
-import { JWTPayload, OrderStatus } from '../src/shared/types';
+import { OrderStatus } from '../src/shared/types';
 
 export const PICKUP: [number, number] = [73.8567, 18.5204];
 
-export function token(role: JWTPayload['role'], userId: string): string {
-  return jwt.sign({ userId, role }, env.JWT_SECRET, {
-    issuer: env.JWT_ISSUER,
-    audience: env.JWT_AUDIENCE,
-    expiresIn: '5m',
-  });
+export const token = signToken;
+
+/** Builds an X-Signature header the way the payment provider does. */
+export function signature(rawBody: string, t = Math.floor(Date.now() / 1000)) {
+  const v1 = createHmac('sha256', env.PAYMENT_WEBHOOK_SECRET).update(`${t}.${rawBody}`).digest('hex');
+  return `t=${t},v1=${v1}`;
 }
 
 export async function clearDatabase() {
@@ -38,10 +39,11 @@ export function createRider(overrides: Record<string, unknown> = {}) {
 export function createOrder(overrides: Record<string, unknown> = {}) {
   return Order.create({
     customerId: 'customer-1',
+    restaurantId: 'restaurant-1',
+    total: 24900,
     restaurantLocation: { type: 'Point', coordinates: PICKUP },
     deliveryLocation: { type: 'Point', coordinates: [73.87, 18.53] },
-    capacityUnits: 2,
-    status: OrderStatus.READY_FOR_DISPATCH,
+    status: OrderStatus.READY,
     ...overrides,
   });
 }

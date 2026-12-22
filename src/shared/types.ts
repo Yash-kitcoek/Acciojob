@@ -1,11 +1,22 @@
 export enum OrderStatus {
-  CREATED = 'CREATED',
-  PREPARING = 'PREPARING',
-  READY_FOR_DISPATCH = 'READY_FOR_DISPATCH',
-  ASSIGNED = 'ASSIGNED',
+  PLACED = 'PLACED',
+  ACCEPTED = 'ACCEPTED',
+  READY = 'READY',
   PICKED_UP = 'PICKED_UP',
   DELIVERED = 'DELIVERED',
   CANCELLED = 'CANCELLED',
+}
+
+/** Progress of finding a rider, kept apart from the order's own lifecycle. */
+export enum DispatchStatus {
+  NOT_QUEUED = 'NOT_QUEUED',
+  QUEUED = 'QUEUED',
+  ASSIGNED = 'ASSIGNED',
+}
+
+export enum PaymentStatus {
+  PENDING = 'PENDING',
+  PAID = 'PAID',
 }
 
 export enum AssignmentStatus {

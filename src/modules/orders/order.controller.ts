@@ -1,25 +1,42 @@
 import { Response, NextFunction } from 'express';
+import { IOrder } from './order.model';
 import { orderService } from './order.service';
 import { AuthRequest, canViewOrder } from '../../middleware/auth';
 import { ForbiddenError } from '../../shared/errors';
+import { GeoPoint } from '../../shared/types';
+
+const latLng = ({ coordinates: [lng, lat] }: GeoPoint) => ({ lat, lng });
+
+/** The public shape of an order. */
+function toJson(order: IOrder) {
+  return {
+    id: order.id,
+    status: order.status,
+    total: order.total,
+    payment_status: order.paymentStatus,
+    dispatch_status: order.dispatchStatus,
+    customer_id: order.customerId,
+    restaurant_id: order.restaurantId,
+    rider_id: order.assignedRiderId ?? null,
+    items: order.items,
+    pickup_location: latLng(order.restaurantLocation),
+    delivery_location: latLng(order.deliveryLocation),
+    created_at: order.createdAt,
+    updated_at: order.updatedAt,
+  };
+}
 
 export class OrderController {
   async createOrder(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const customerId = req.user!.userId;
+      const { order, replayed } = await orderService.createOrder(
+        req.user!.userId,
+        req.body,
+        req.get('Idempotency-Key')
+      );
       
-      const order = await orderService.createOrder({
-        customerId,
-        restaurantLocation: req.body.restaurantLocation,
-        deliveryLocation: req.body.deliveryLocation,
-        capacityUnits: req.body.capacityUnits,
-      });
-      
-      res.status(201).json({
-        orderId: order._id,
-        status: order.status,
-        createdAt: order.createdAt,
-      });
+      if (replayed) res.set('Idempotent-Replayed', 'true');
+      res.status(201).json(toJson(order));
     } catch (error) {
       next(error);
     }
@@ -27,70 +44,30 @@ export class OrderController {
   
   async getOrder(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { orderId } = req.params;
-      const order = await orderService.getOrder(orderId);
+      const order = await orderService.getOrder(req.params.id);
       
       if (!canViewOrder(req.user!, order)) {
         throw new ForbiddenError('You can only access your own orders');
       }
       
-      res.json({
-        orderId: order._id,
-        customerId: order.customerId,
-        restaurantLocation: order.restaurantLocation,
-        deliveryLocation: order.deliveryLocation,
-        capacityUnits: order.capacityUnits,
-        status: order.status,
-        assignedRiderId: order.assignedRiderId,
-        createdAt: order.createdAt,
-        updatedAt: order.updatedAt,
-      });
+      res.json(toJson(order));
     } catch (error) {
       next(error);
     }
   }
   
-  async markOrderReady(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  async updateStatus(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { orderId } = req.params;
-      const order = await orderService.markOrderReady(orderId);
-      
-      // Return 202 Accepted - work is queued, not complete
-      res.status(202).json({
-        orderId: order._id,
-        status: order.status,
-        dispatchStatus: 'QUEUED',
-        message: 'Order dispatch queued',
-      });
+      res.json(toJson(await orderService.updateStatus(req.params.id, req.body.status, req.user!)));
     } catch (error) {
       next(error);
     }
-  }
-  
-  transitionOrder(action: 'pickup' | 'deliver' | 'cancel') {
-    return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
-      try {
-        const order = await orderService.transitionOrder(req.params.orderId, action, req.user!);
-        res.json({ orderId: order._id, status: order.status });
-      } catch (error) {
-        next(error);
-      }
-    };
   }
   
   async getMyOrders(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const customerId = req.user!.userId;
-      const orders = await orderService.getOrdersByCustomer(customerId);
-      
-      res.json({
-        orders: orders.map((order) => ({
-          orderId: order._id,
-          status: order.status,
-          assignedRiderId: order.assignedRiderId,
-          createdAt: order.createdAt,
-        })),
-      });
+      const orders = await orderService.getOrdersByCustomer(req.user!.userId);
+      res.json({ orders: orders.map(toJson) });
     } catch (error) {
       next(error);
     }

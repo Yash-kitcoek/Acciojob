@@ -11,6 +11,8 @@ import healthRoutes from './modules/health/health.routes';
 import orderRoutes from './modules/orders/order.routes';
 import riderRoutes from './modules/riders/rider.routes';
 import trackingRoutes from './modules/tracking/tracking.routes';
+import paymentRoutes from './modules/payments/payment.routes';
+import evaluationRoutes from './modules/evaluation/evaluation.routes';
 import demoRoutes from './modules/demo/demo.routes';
 
 export function createApp(): Application {
@@ -39,18 +41,24 @@ export function createApp(): Application {
     })
   );
   
-  // Body parsing
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ extended: true }));
-  
   // Rate limiting
   app.use('/api', apiLimiter);
+  
+  // Before express.json: the webhook signature covers the raw body
+  app.use('/api/payments', paymentRoutes);
+  
+  // Body parsing
+  app.use(express.json({ limit: '1mb' }));
   
   // Routes
   app.use('/health', healthRoutes);
   app.use('/api/orders', orderRoutes);
   app.use('/api/riders', riderRoutes);
   app.use('/api/tracking', trackingRoutes);
+  
+  if (env.ENABLE_EVAL_ACTORS === 'true') {
+    app.use('/api/eval', evaluationRoutes);
+  }
   
   if (env.DEMO_MODE === 'true') {
     app.use('/api/demo', demoLimiter, demoRoutes);

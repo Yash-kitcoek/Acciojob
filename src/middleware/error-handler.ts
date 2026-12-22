@@ -19,6 +19,13 @@ export function errorHandler(
     return;
   }
   
+  // Errors from the body parser, such as invalid JSON, carry their own 4xx status
+  const status = (error as { status?: number }).status;
+  if (status && status >= 400 && status < 500) {
+    res.status(status).json({ error: { message: error.message, code: 'BAD_REQUEST' } });
+    return;
+  }
+  
   // Log unexpected errors
   logger.error('Unexpected error:', {
     error: error.message,

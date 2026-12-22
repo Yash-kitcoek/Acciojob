@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { Rider } from '../src/modules/riders/rider.model';
+import { Restaurant } from '../src/modules/restaurants/restaurant.model';
 import { Order } from '../src/modules/orders/order.model';
 import { OrderStatus } from '../src/shared/types';
 import { logger } from '../src/shared/logger';
@@ -20,6 +21,7 @@ async function seed() {
     await Promise.all([
       Rider.deleteMany({}),
       Order.deleteMany({}),
+      Restaurant.deleteMany({}),
     ]);
     
     logger.info('Cleared existing data');
@@ -74,20 +76,25 @@ async function seed() {
     
     logger.info(`✅ Created ${riders.length} riders`);
     
+    const restaurant = await Restaurant.create({
+      _id: new mongoose.Types.ObjectId('673d4f8e1234567890abce01'),
+      name: 'Demo Restaurant',
+      location: { type: 'Point', coordinates: [73.8567, 18.5204] },
+    });
+    
     // Create demo order
     const order = await Order.create({
       _id: new mongoose.Types.ObjectId('673d4f8e1234567890abc001'),
       customerId: 'customer-demo-123',
-      restaurantLocation: {
-        type: 'Point',
-        coordinates: [73.8567, 18.5204],
-      },
+      restaurantId: restaurant.id,
+      items: [{ name: 'Paneer thali', quantity: 1, price: 24900 }],
+      total: 24900,
+      restaurantLocation: restaurant.location,
       deliveryLocation: {
         type: 'Point',
         coordinates: [73.8700, 18.5300],
       },
-      capacityUnits: 2,
-      status: OrderStatus.PREPARING,
+      status: OrderStatus.PLACED,
     });
     
     logger.info('✅ Created demo order:', order._id);

@@ -1,50 +1,54 @@
 import mongoose, { Schema, Document } from 'mongoose';
-import { OrderStatus, GeoPoint } from '../../shared/types';
+import { DispatchStatus, GeoPoint, OrderStatus, PaymentStatus } from '../../shared/types';
+
+export interface IOrderItem {
+  name: string;
+  quantity: number;
+  price: number;
+}
 
 export interface IOrder extends Document {
   customerId: string;
+  restaurantId: string;
+  items: IOrderItem[];
+  total: number; // integer paise
+  paymentStatus: PaymentStatus;
   restaurantLocation: GeoPoint;
   deliveryLocation: GeoPoint;
   capacityUnits: number;
   status: OrderStatus;
+  dispatchStatus: DispatchStatus;
   assignedRiderId?: string;
   createdAt: Date;
   updatedAt: Date;
 }
 
+const point = {
+  type: { type: String, enum: ['Point'], required: true },
+  coordinates: { type: [Number], required: true },
+};
+
 const orderSchema = new Schema<IOrder>(
   {
     customerId: { type: String, required: true, index: true },
-    restaurantLocation: {
-      type: {
-        type: String,
-        enum: ['Point'],
-        required: true,
-      },
-      coordinates: {
-        type: [Number],
-        required: true,
-      },
-    },
-    deliveryLocation: {
-      type: {
-        type: String,
-        enum: ['Point'],
-        required: true,
-      },
-      coordinates: {
-        type: [Number],
-        required: true,
-      },
-    },
-    capacityUnits: { type: Number, required: true, min: 1 },
-    status: {
+    restaurantId: { type: String, required: true, index: true },
+    items: [{ _id: false, name: String, quantity: Number, price: Number }],
+    total: { type: Number, required: true, min: 1 },
+    paymentStatus: {
       type: String,
-      enum: Object.values(OrderStatus),
-      default: OrderStatus.CREATED,
-      index: true,
+      enum: Object.values(PaymentStatus),
+      default: PaymentStatus.PENDING,
     },
-    assignedRiderId: { type: String, index: true },
+    restaurantLocation: point,
+    deliveryLocation: point,
+    capacityUnits: { type: Number, default: 1, min: 1 }, // one rider slot per order
+    status: { type: String, enum: Object.values(OrderStatus), default: OrderStatus.PLACED },
+    dispatchStatus: {
+      type: String,
+      enum: Object.values(DispatchStatus),
+      default: DispatchStatus.NOT_QUEUED,
+    },
+    assignedRiderId: { type: String },
   },
   {
     timestamps: true,

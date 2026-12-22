@@ -3,7 +3,7 @@ import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env';
 import { redis } from '../../config/redis';
-import { JWTPayload, OrderStatus } from '../../shared/types';
+import { DispatchStatus, JWTPayload, OrderStatus } from '../../shared/types';
 import { canViewOrder } from '../../middleware/auth';
 import { Order } from '../orders/order.model';
 import { logger } from '../../shared/logger';
@@ -119,7 +119,7 @@ export class TrackingGateway {
     this.publish(orderId, 'rider.location.updated', data);
   }
   
-  broadcastOrderUpdate(orderId: string, status: OrderStatus): void {
+  broadcastOrderUpdate(orderId: string, status: OrderStatus | DispatchStatus): void {
     this.publish(orderId, 'order.status.updated', { orderId, status });
   }
   

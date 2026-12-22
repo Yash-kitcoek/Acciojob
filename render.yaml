@@ -16,6 +16,10 @@ services:
         value: production
       - key: DEMO_MODE
         value: "true"
+      - key: ENABLE_EVAL_ACTORS
+        value: "true"
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false # Entered in the dashboard
       - key: RATE_LIMIT_MAX_REQUESTS
         value: "300"
       - key: JWT_SECRET

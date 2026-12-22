@@ -87,7 +87,7 @@ export class RiderService {
     try {
       const orders = await Order.find({
         assignedRiderId: rider.id,
-        status: { $in: [OrderStatus.ASSIGNED, OrderStatus.PICKED_UP] },
+        status: { $in: [OrderStatus.READY, OrderStatus.PICKED_UP] },
       });
       const [lng, lat] = rider.location.coordinates;
       

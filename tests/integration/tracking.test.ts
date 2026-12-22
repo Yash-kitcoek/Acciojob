@@ -67,14 +67,15 @@ describe('Live tracking', () => {
     expect(await moved).toMatchObject({
       orderId: order.id,
       location: { lat: 18.525, lng: 73.86 },
-      orderStatus: 'ASSIGNED',
+      orderStatus: 'READY',
       etaMinutes: expect.any(Number),
     });
 
     const pickedUp = next(socket, 'order.status.updated');
     await request(app)
-      .post(`/api/orders/${order.id}/pickup`)
-      .set('Authorization', `Bearer ${token('rider', rider.id)}`);
+      .post(`/api/orders/${order.id}/status`)
+      .set('Authorization', `Bearer ${token('rider', rider.id)}`)
+      .send({ status: 'PICKED_UP' });
     expect(await pickedUp).toEqual({ orderId: order.id, status: 'PICKED_UP' });
   });
 

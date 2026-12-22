@@ -34,6 +34,8 @@ describe('Concurrency: Assignment Safety', () => {
     // Create an order
     const order = await Order.create({
       customerId: 'customer-123',
+      restaurantId: 'restaurant-1',
+      total: 100,
       restaurantLocation: {
         type: 'Point',
         coordinates: [73.8567, 18.5204],
@@ -43,7 +45,7 @@ describe('Concurrency: Assignment Safety', () => {
         coordinates: [73.8600, 18.5250],
       },
       capacityUnits: 1,
-      status: OrderStatus.READY_FOR_DISPATCH,
+      status: OrderStatus.READY,
     });
     
     // Dispatch the same order 100 times concurrently
@@ -86,6 +88,8 @@ describe('Concurrency: Assignment Safety', () => {
     // Create two orders, each requiring 2 units
     const order1 = await Order.create({
       customerId: 'customer-123',
+      restaurantId: 'restaurant-1',
+      total: 100,
       restaurantLocation: {
         type: 'Point',
         coordinates: [73.8567, 18.5204],
@@ -95,11 +99,13 @@ describe('Concurrency: Assignment Safety', () => {
         coordinates: [73.8600, 18.5250],
       },
       capacityUnits: 2,
-      status: OrderStatus.READY_FOR_DISPATCH,
+      status: OrderStatus.READY,
     });
     
     const order2 = await Order.create({
       customerId: 'customer-456',
+      restaurantId: 'restaurant-1',
+      total: 100,
       restaurantLocation: {
         type: 'Point',
         coordinates: [73.8567, 18.5204],
@@ -109,7 +115,7 @@ describe('Concurrency: Assignment Safety', () => {
         coordinates: [73.8600, 18.5250],
       },
       capacityUnits: 2,
-      status: OrderStatus.READY_FOR_DISPATCH,
+      status: OrderStatus.READY,
     });
     
     // Dispatch both orders concurrently

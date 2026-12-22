@@ -1,30 +1,35 @@
+import { createHash } from 'crypto';
+import { Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { env } from '../config/env';
 
-export const apiLimiter = rateLimit({
-  windowMs: env.RATE_LIMIT_WINDOW_MS,
-  max: env.RATE_LIMIT_MAX_REQUESTS,
-  message: 'Too many requests from this IP, please try again later',
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+const limiter = (windowMs: number, max: number, message: string, keyGenerator?: (req: Request) => string) =>
+  rateLimit({
+    windowMs,
+    max,
+    message: { error: { message, code: 'RATE_LIMITED' } },
+    standardHeaders: true,
+    legacyHeaders: false,
+    ...(keyGenerator && { keyGenerator }),
+  });
 
-export const demoLimiter = rateLimit({
-  windowMs: 60000,
-  max: 20,
-  message: 'Too many demo requests, please wait a minute',
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+// Per token, not per address: many riders and customers can share one network
+export const apiLimiter = limiter(
+  env.RATE_LIMIT_WINDOW_MS,
+  env.RATE_LIMIT_MAX_REQUESTS,
+  'Too many requests, please try again later',
+  (req) =>
+    req.headers.authorization
+      ? createHash('sha256').update(req.headers.authorization).digest('hex')
+      : req.ip!
+);
 
-export const locationLimiter = rateLimit({
-  windowMs: 10000, // 10 seconds
-  max: 5, // 5 pings per 10 seconds (allowing 1 every 2 seconds)
-  message: 'Location ping rate exceeded',
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req) => {
-    // Rate limit per rider
-    return (req as any).user?.userId || req.ip;
-  },
-});
+export const demoLimiter = limiter(60000, 20, 'Too many demo requests, please wait a minute');
+
+// Riders ping every 5 seconds; this leaves room for bursts after a lost connection
+export const locationLimiter = limiter(
+  10000,
+  20,
+  'Location ping rate exceeded',
+  (req) => (req as { user?: { userId: string } }).user?.userId ?? req.ip!
+);

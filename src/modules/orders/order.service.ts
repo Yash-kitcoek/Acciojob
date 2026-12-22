@@ -1,65 +1,130 @@
-import mongoose from 'mongoose';
-import { Order, IOrder } from './order.model';
+import { createHash } from 'crypto';
+import mongoose, { ClientSession } from 'mongoose';
+import { Order, IOrder, IOrderItem } from './order.model';
+import { IdempotencyRecord } from './idempotency.model';
 import { OutboxEvent } from '../../events/outbox.model';
 import { Assignment } from '../dispatch/assignment.model';
+import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
 import { trackingGateway } from '../tracking/tracking.gateway';
-import { AssignmentStatus, OrderStatus, EventType, GeoPoint, JWTPayload } from '../../shared/types';
+import {
+  AssignmentStatus,
+  DispatchStatus,
+  EventType,
+  JWTPayload,
+  OrderStatus,
+} from '../../shared/types';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 
 export interface CreateOrderDTO {
-  customerId: string;
-  restaurantLocation: GeoPoint;
-  deliveryLocation: GeoPoint;
-  capacityUnits: number;
+  restaurant_id: string;
+  items: IOrderItem[];
+  delivery_location: { lat: number; lng: number };
 }
 
-type OrderAction = 'pickup' | 'deliver' | 'cancel';
+type Role = JWTPayload['role'];
 
-const TRANSITIONS: Record<
-  OrderAction,
-  {
-    from: OrderStatus[];
-    to: OrderStatus;
-    assignment: AssignmentStatus;
-    timestamp: 'pickedUpAt' | 'completedAt' | 'cancelledAt';
-    releasesCapacity: boolean;
-  }
-> = {
-  pickup: {
-    from: [OrderStatus.ASSIGNED],
-    to: OrderStatus.PICKED_UP,
-    assignment: AssignmentStatus.PICKED_UP,
-    timestamp: 'pickedUpAt',
-    releasesCapacity: false,
+/**
+ * The only legal moves, and who may make them from each state. PLACED to ACCEPTED is
+ * missing on purpose: only a verified payment does that (payment.service.ts).
+ */
+const TRANSITIONS: Partial<Record<OrderStatus, Partial<Record<OrderStatus, Role[]>>>> = {
+  [OrderStatus.PLACED]: {
+    [OrderStatus.CANCELLED]: ['customer', 'restaurant', 'admin'],
   },
-  deliver: {
-    from: [OrderStatus.PICKED_UP],
-    to: OrderStatus.DELIVERED,
-    assignment: AssignmentStatus.COMPLETED,
-    timestamp: 'completedAt',
-    releasesCapacity: true,
+  [OrderStatus.ACCEPTED]: {
+    [OrderStatus.READY]: ['restaurant', 'admin'],
+    [OrderStatus.CANCELLED]: ['customer', 'restaurant', 'admin'],
   },
-  cancel: {
-    from: [
-      OrderStatus.CREATED,
-      OrderStatus.PREPARING,
-      OrderStatus.READY_FOR_DISPATCH,
-      OrderStatus.ASSIGNED,
-    ],
-    to: OrderStatus.CANCELLED,
-    assignment: AssignmentStatus.CANCELLED,
-    timestamp: 'cancelledAt',
-    releasesCapacity: true,
+  [OrderStatus.READY]: {
+    [OrderStatus.PICKED_UP]: ['rider', 'admin'],
+    [OrderStatus.CANCELLED]: ['restaurant', 'admin'],
+  },
+  [OrderStatus.PICKED_UP]: {
+    [OrderStatus.DELIVERED]: ['rider', 'admin'],
   },
 };
 
+const ASSIGNMENT_CHANGES: Partial<Record<OrderStatus, [AssignmentStatus, string]>> = {
+  [OrderStatus.PICKED_UP]: [AssignmentStatus.PICKED_UP, 'pickedUpAt'],
+  [OrderStatus.DELIVERED]: [AssignmentStatus.COMPLETED, 'completedAt'],
+  [OrderStatus.CANCELLED]: [AssignmentStatus.CANCELLED, 'cancelledAt'],
+};
+
+function isOwner(actor: JWTPayload, order: IOrder): boolean {
+  switch (actor.role) {
+    case 'admin':
+      return true;
+    case 'customer':
+      return order.customerId === actor.userId;
+    case 'restaurant':
+      return order.restaurantId === actor.userId;
+    case 'rider':
+      return order.assignedRiderId === actor.userId;
+  }
+}
+
+/** Whether this role may ever make this move; checked before state so it answers 403, not 409. */
+function mayRequest(role: Role, to: OrderStatus): boolean {
+  return Object.values(TRANSITIONS).some((moves) => moves[to]?.includes(role));
+}
+
 export class OrderService {
-  async createOrder(dto: CreateOrderDTO): Promise<IOrder> {
-    const order = await Order.create(dto);
-    logger.info('Order created', { orderId: order._id });
-    return order;
+  /** Returns the order and whether it already existed for this Idempotency-Key. */
+  async createOrder(
+    customerId: string,
+    dto: CreateOrderDTO,
+    idempotencyKey?: string
+  ): Promise<{ order: IOrder; replayed: boolean }> {
+    const requestHash = createHash('sha256').update(JSON.stringify(dto)).digest('hex');
+    
+    try {
+      const order = await mongoose.connection.transaction(async (session) => {
+        const restaurant = await Restaurant.findById(dto.restaurant_id).session(session);
+        if (!restaurant) {
+          throw new NotFoundError('Restaurant');
+        }
+        
+        const { lat, lng } = dto.delivery_location;
+        const [order] = await Order.create(
+          [
+            {
+              customerId,
+              restaurantId: restaurant.id,
+              items: dto.items,
+              total: dto.items.reduce((sum, item) => sum + item.price * item.quantity, 0),
+              restaurantLocation: restaurant.location,
+              deliveryLocation: { type: 'Point', coordinates: [lng, lat] },
+            },
+          ],
+          { session }
+        );
+        
+        if (idempotencyKey) {
+          await IdempotencyRecord.create(
+            [{ customerId, key: idempotencyKey, requestHash, orderId: order.id }],
+            { session }
+          );
+        }
+        return order;
+      });
+      
+      logger.info('Order created', { orderId: order.id });
+      return { order, replayed: false };
+    } catch (error: any) {
+      if (error.code !== 11000 || !idempotencyKey) throw error;
+      
+      const existing = await IdempotencyRecord.findOne({ customerId, key: idempotencyKey });
+      if (!existing) throw error;
+      if (existing.requestHash !== requestHash) {
+        throw new ConflictError(
+          'Idempotency-Key was already used with a different request',
+          'IDEMPOTENCY_KEY_REUSED'
+        );
+      }
+      return { order: await this.getOrder(existing.orderId), replayed: true };
+    }
   }
   
   async getOrder(orderId: string): Promise<IOrder> {
@@ -70,98 +135,45 @@ export class OrderService {
     return order;
   }
   
-  async markOrderReady(orderId: string): Promise<IOrder> {
-    const session = await mongoose.startSession();
-    session.startTransaction();
-    
-    try {
+  /**
+   * Every status change except payment goes through here. Order, assignment, capacity and
+   * the dispatch event commit together, so capacity is released exactly once.
+   */
+  async updateStatus(orderId: string, to: OrderStatus, actor: JWTPayload): Promise<IOrder> {
+    const order = await mongoose.connection.transaction(async (session) => {
       const order = await Order.findById(orderId).session(session);
-      
       if (!order) {
         throw new NotFoundError('Order');
       }
+      if (!isOwner(actor, order)) {
+        throw new ForbiddenError('You cannot change this order');
+      }
+      if (to === OrderStatus.ACCEPTED && order.status === OrderStatus.PLACED) {
+        throw new ConflictError('Order is accepted only after payment succeeds', 'PAYMENT_REQUIRED');
+      }
+      if (to !== OrderStatus.ACCEPTED && !mayRequest(actor.role, to)) {
+        throw new ForbiddenError(`A ${actor.role} cannot set status ${to}`);
+      }
       
-      // Validate state transition
-      if (order.status !== OrderStatus.PREPARING && order.status !== OrderStatus.CREATED) {
+      const allowed = TRANSITIONS[order.status]?.[to]?.includes(actor.role);
+      const missingRider = to === OrderStatus.PICKED_UP && !order.assignedRiderId;
+      if (!allowed || missingRider) {
         throw new ConflictError(
-          `Cannot mark order as ready from status: ${order.status}`
+          missingRider ? 'Order has no assigned rider' : `Cannot move order from ${order.status} to ${to}`,
+          'ILLEGAL_TRANSITION'
         );
       }
       
-      // Update order status
-      order.status = OrderStatus.READY_FOR_DISPATCH;
-      await order.save({ session });
-      
-      // Create outbox event in same transaction
-      await OutboxEvent.create(
-        [
-          {
-            aggregateId: order._id.toString(),
-            eventType: EventType.ORDER_READY,
-            payload: {
-              orderId: order._id.toString(),
-              restaurantLocation: order.restaurantLocation,
-              deliveryLocation: order.deliveryLocation,
-              capacityUnits: order.capacityUnits,
-            },
-          },
-        ],
-        { session }
-      );
-      
-      await session.commitTransaction();
-      logger.info('Order marked ready', { orderId: order._id });
-      trackingGateway.broadcastOrderUpdate(orderId, order.status);
-      
-      return order;
-    } catch (error) {
-      await session.abortTransaction();
-      throw error;
-    } finally {
-      session.endSession();
-    }
-  }
-  
-  /**
-   * Move an order through pickup, delivery or cancellation. Order, assignment and
-   * rider capacity commit together, so reserved capacity is released exactly once.
-   */
-  async transitionOrder(orderId: string, action: OrderAction, actor: JWTPayload): Promise<IOrder> {
-    const transition = TRANSITIONS[action];
-    
-    const order = await mongoose.connection.transaction(async (session) => {
-      const order = await Order.findById(orderId).session(session);
-      
-      if (!order) {
-        throw new NotFoundError('Order');
-      }
-      
-      const ownerId = action === 'cancel' ? order.customerId : order.assignedRiderId;
-      if (actor.role !== 'admin' && ownerId !== actor.userId) {
-        throw new ForbiddenError(`You cannot ${action} this order`);
-      }
-      
-      if (!transition.from.includes(order.status)) {
-        throw new ConflictError(`Cannot ${action} order from status: ${order.status}`);
-      }
-      
-      order.status = transition.to;
-      await order.save({ session });
-      
-      const assignment = await Assignment.findOneAndUpdate(
-        { orderId },
-        { status: transition.assignment, [transition.timestamp]: new Date() },
-        { session }
-      );
-      
-      if (assignment && transition.releasesCapacity) {
-        await Rider.updateOne(
-          { _id: assignment.riderId },
-          { $inc: { availableCapacityUnits: assignment.reservedUnits } },
+      order.status = to;
+      if (to === OrderStatus.READY) {
+        order.dispatchStatus = DispatchStatus.QUEUED;
+        await OutboxEvent.create(
+          [{ aggregateId: orderId, eventType: EventType.ORDER_READY, payload: { orderId } }],
           { session }
         );
       }
-      
+      await order.save({ session });
+      await this.updateAssignment(orderId, to, session);
       return order;
     });
     
@@ -170,8 +182,28 @@ export class OrderService {
     return order;
   }
   
+  private async updateAssignment(orderId: string, to: OrderStatus, session: ClientSession) {
+    const change = ASSIGNMENT_CHANGES[to];
+    if (!change) return;
+    
+    const [status, timestamp] = change;
+    const assignment = await Assignment.findOneAndUpdate(
+      { orderId },
+      { status, [timestamp]: new Date() },
+      { session }
+    );
+    
+    if (assignment && to !== OrderStatus.PICKED_UP) {
+      await Rider.updateOne(
+        { _id: assignment.riderId },
+        { $inc: { availableCapacityUnits: assignment.reservedUnits } },
+        { session }
+      );
+    }
+  }
+  
   async getOrdersByCustomer(customerId: string): Promise<IOrder[]> {
-    return Order.find({ customerId }).sort({ createdAt: -1 });
+    return Order.find({ customerId }).sort({ createdAt: -1 }).limit(100);
   }
 }
 
