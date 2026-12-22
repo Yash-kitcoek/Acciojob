@@ -316,6 +316,9 @@ await session.commitTransaction();
 ### No Rider Available
 The job is re-delayed with exponential backoff (capped at 30 seconds) until the order is assigned or cancelled. The search radius doubles on each attempt, from `DISPATCH_INITIAL_RADIUS_METERS` up to `DISPATCH_MAX_RADIUS_METERS`.
 
+### Lost Queue Jobs
+Redis can lose jobs after the outbox event was marked published. Once a minute the publisher queues every order that has waited longer than a minute again. The stable job id makes this a no-op when the job still exists.
+
 ### Capacity Release
 Delivery and cancellation update the order, the assignment and the rider's capacity in one transaction. Only the first valid transition succeeds, so capacity is released exactly once.
 

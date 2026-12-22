@@ -6,6 +6,18 @@ Backend order dispatch and live tracking system for food delivery platform.
 
 Tomato Live serves 50,000 orders per day. When an order is ready, the system must assign the nearest free rider within seconds. It must prevent duplicate assignment, enforce rider carrying capacity, ingest rider location pings every five seconds, and let customers see live rider movement with an ETA.
 
+## 🖥️ Live Demo
+
+The site is a working client for the public API: place an order, see why each nearby rider can or cannot take it, watch the delivery move on the map, and run the concurrency tests from the browser. Each visitor gets separate riders in a separate city.
+
+Run it locally, with Docker running:
+
+```bash
+docker compose up -d
+npm install && npm run build
+node --env-file=.env.demo dist/all.js   # http://localhost:4100
+```
+
 ## ✅ Features Implemented
 
 | Feature | Status | Tested |
@@ -54,8 +66,8 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for detailed system design.
 
 1. **Clone repository**
 ```bash
-git clone <repository-url>
-cd tomato-live-backend
+git clone https://github.com/Yash-kitcoek/Acciojob.git
+cd Acciojob
 ```
 
 2. **Install dependencies**
@@ -122,6 +134,16 @@ npm run test:watch
 npm run test:concurrency
 ```
 
+Last run, 22 December 2026, against MongoDB 6 (replica set) and Redis 7 in Docker: **20 of 20 passed**. The suite includes 100 simultaneous dispatches of one order (1 assignment saved), two orders competing for one rider's last space (1 assigned), and cancel racing with dispatch.
+
+**Load test** (`npm run test:load`), same day, on one laptop with one worker process:
+
+| Orders | Rate | Assigned | Wait from ready to assigned |
+|---|---|---|---|
+| 300 | 20 per second | 300 | p50 0.59 s, p95 0.96 s, max 1.02 s |
+
+50,000 orders a day averages 0.6 per second. This short local run does not prove a full day of production traffic.
+
 ## 📡 API Documentation
 
 ### Authentication
@@ -132,10 +154,7 @@ All API endpoints (except health) require a JWT token:
 Authorization: Bearer <token>
 ```
 
-Demo credentials:
-- Phone: +919876543210
-- Password: demo123
-- Role: rider
+Create tokens for the seeded data with `npm run generate-tokens`. See [API_DOCS.md](./API_DOCS.md) for every route, role and payload.
 
 ### Endpoints
 
@@ -234,12 +253,7 @@ socket.on('order.status.updated', (data) => {
 
 **Live URL**: [To be deployed]
 
-**Requirements for Production**:
-1. MongoDB Atlas cluster with replica set
-2. Redis managed instance (Upstash/Redis Cloud)
-3. Always-on hosting (Render/Railway/AWS)
-4. Environment variables configured
-5. All three processes running: API, worker, publisher
+See [DEPLOY_NOW.md](./DEPLOY_NOW.md). `render.yaml` defines the web service and queue; the database is MongoDB Atlas.
 
 ## 🧮 Concurrency Guarantees
 
@@ -273,13 +287,16 @@ If `matchedCount === 0`, rider no longer eligible - try next candidate.
 | 21-Dec-24 | Kiro AI | Geospatial query implementation | Verified GeoJSON format, tested 2dsphere index | Accepted |
 | 21-Dec-24 | Kiro AI | Atomic assignment transaction | Traced through conditional update logic, wrote concurrent test | Accepted after adding comments |
 | 22-Dec-26 | Claude Code | Dispatch retry, order lifecycle, live tracking events, config fixes, tests | 16 automated tests against real MongoDB and Redis; smoke test of API, worker and publisher together | Pending author review |
+| 22-Dec-26 | Claude Code | Demo website and API, order access rules, recovery of lost queue jobs, load test, Render blueprint, API docs | 20 automated tests, full order flow in a browser, local load test | Pending author review |
 
 ## 📝 Known Limitations
 
 1. **ETA**: Uses straight-line Haversine distance, not road routing
 2. **Waiting orders**: An order with no rider nearby is retried at least every 30 seconds until assigned or cancelled; there is no timeout
 3. **Metrics**: Basic logging only; production would need Prometheus/Grafana
-4. **Load Testing**: Not yet tested at 50k orders/day scale
+4. **Load Testing**: Only a short local burst, not a sustained production-size run
+5. **Restaurant ownership**: Orders do not record a restaurant, so any restaurant token can mark any order ready
+6. **Sign-in**: There is no login endpoint; tokens come from the demo session or the token script
 
 ## 🎓 What I Learned
 
@@ -295,9 +312,7 @@ MIT
 
 ## 👤 Author
 
-[Your Name]
-- Email: [your.email@example.com]
-- GitHub: [@yourusername]
+Yash, [@Yash-kitcoek](https://github.com/Yash-kitcoek)
 
 ## 🙏 Acknowledgments
 
