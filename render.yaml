@@ -1,0 +1,36 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# The free web plan sleeps after 15 idle minutes. Use "starter" for an always-on link.
+services:
+  - type: web
+    name: tomato-live
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node dist/all.js
+    healthCheckPath: /health/live
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: RATE_LIMIT_MAX_REQUESTS
+        value: "300"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false # MongoDB Atlas connection string, entered in the dashboard
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tomato-live-queue
+          property: connectionString
+
+  - type: keyvalue
+    name: tomato-live-queue
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction # BullMQ must never have its keys evicted
+    ipAllowList: [] # Internal connections only
