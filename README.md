@@ -156,6 +156,9 @@ The same scenario at the brief's pace, 300 orders in 120 seconds, with CPU limit
 | Laptop container, 512 MB | 0.1 | Did not finish in 275 s | Not measured |
 | Live site, Render free plan | 0.1 | 146 of 300, many requests timed out | 0, 0 |
 
+On 23 December, after a token-checking fix that saved about 15% of CPU, the live free site delivered 40 of
+40 orders with 20 riders in 60 seconds, without errors (p50 2.8 s).
+
 Under overload the rules held, but orders waited. The free plan is too small for this load. The app
 used about 150 MB of memory in the containers.
 
