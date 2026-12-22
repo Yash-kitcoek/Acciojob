@@ -218,12 +218,11 @@ async function applyStatus(status) {
     current.times[status] = `${((now - current.readyAt) / 1000).toFixed(1)} s after ready`;
     say(`${riders.find((r) => r.riderId === assignedRiderId).name} is the nearest rider who can take it, and is on the way to the restaurant.`);
   }
+  const rider = riders.find((r) => r.riderId === current.riderId);
+  if (rider) await refreshRider(rider);
   if (status === 'PICKED_UP') say('Food picked up. The map and arrival time update with every rider ping.');
   if (status === 'DELIVERED') say('Delivered. The rider has their room back.');
   if (status === 'CANCELLED') say('Order cancelled. Any room held for it was given back.');
-
-  const rider = riders.find((r) => r.riderId === current.riderId);
-  if (rider) await refreshRider(rider);
   render();
 }
 
