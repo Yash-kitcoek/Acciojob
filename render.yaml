@@ -2,7 +2,7 @@
 # The free web plan sleeps after 15 idle minutes. Use "starter" for an always-on link.
 services:
   - type: web
-    name: tomato-live
+    name: tomato-live-dispatch
     runtime: node
     plan: free
     region: singapore

@@ -8,8 +8,7 @@ transactions need a replica set.
 
 1. Create a free M0 cluster at https://cloud.mongodb.com, in Mumbai or Singapore.
 2. **Database Access**: add a user with "Read and write to any database".
-3. **Network Access**: allow `0.0.0.0/0`. Render's free plan has no fixed outbound address, so
-   the strong database password is what protects the data.
+3. Leave **Network Access** empty until the Render service exists (step 2.4).
 4. Copy the connection string and add the database name before the `?`:
    `mongodb+srv://USER:PASSWORD@CLUSTER.mongodb.net/tomato_live?retryWrites=true&w=majority`
 
@@ -19,7 +18,9 @@ transactions need a replica set.
    Render reads `render.yaml`.
 2. Paste the Atlas connection string when asked for `MONGODB_URI`. `JWT_SECRET` and `REDIS_URL`
    are filled in for you.
-3. Apply, and wait for the service to go live.
+3. Apply. The first deploy fails because Atlas does not accept Render's addresses yet.
+4. On the web service, open **Connect > Outbound** and copy the address ranges. Add each one in
+   Atlas under **Network Access**, then choose **Manual Deploy** on Render.
 
 ## 3. Check it
 
