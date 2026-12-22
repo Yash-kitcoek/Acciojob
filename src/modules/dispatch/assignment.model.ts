@@ -16,7 +16,7 @@ export interface IAssignment extends Document {
 
 const assignmentSchema = new Schema<IAssignment>(
   {
-    orderId: { type: String, required: true, unique: true, index: true },
+    orderId: { type: String, required: true },
     riderId: { type: String, required: true, index: true },
     status: {
       type: String,

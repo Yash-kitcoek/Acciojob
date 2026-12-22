@@ -1,6 +1,7 @@
 import { OutboxEvent } from './outbox.model';
 import { dispatchQueue } from '../modules/dispatch/queue';
-import { OutboxEventStatus, EventType } from '../shared/types';
+import { Order } from '../modules/orders/order.model';
+import { OrderStatus, OutboxEventStatus, EventType } from '../shared/types';
 import { logger } from '../shared/logger';
 import { connectDatabase, disconnectDatabase } from '../config/database';
 import { disconnectRedis } from '../config/redis';
@@ -8,7 +9,9 @@ import { disconnectRedis } from '../config/redis';
 export class OutboxPublisher {
   private running = false;
   private intervalHandle: NodeJS.Timeout | null = null;
-  private readonly POLL_INTERVAL_MS = 2000; // 2 seconds
+  private readonly POLL_INTERVAL_MS = 1000;
+  private readonly RECOVERY_INTERVAL_MS = 60000;
+  private lastRecoveryAt = 0;
   private readonly BATCH_SIZE = 50;
   
   async start(): Promise<void> {
@@ -58,9 +61,35 @@ export class OutboxPublisher {
       for (const event of pendingEvents) {
         await this.publishEvent(event);
       }
+      
+      if (Date.now() - this.lastRecoveryAt > this.RECOVERY_INTERVAL_MS) {
+        this.lastRecoveryAt = Date.now();
+        await this.requeueLostOrders();
+      }
     } catch (error) {
       logger.error('Error polling outbox:', error);
     }
+  }
+  
+  /**
+   * Redis can lose jobs that were already marked published. Orders still waiting after a
+   * minute are queued again; the stable jobId makes this a no-op if the job still exists.
+   */
+  async requeueLostOrders(olderThanMs = this.RECOVERY_INTERVAL_MS): Promise<void> {
+    const waiting = await Order.find({
+      status: OrderStatus.READY_FOR_DISPATCH,
+      updatedAt: { $lt: new Date(Date.now() - olderThanMs) },
+    })
+      .select('_id')
+      .limit(500);
+    
+    await dispatchQueue.addBulk(
+      waiting.map((order) => ({
+        name: 'dispatch-order',
+        data: { orderId: order.id, eventId: 'recovery' },
+        opts: { jobId: `dispatch-${order.id}` },
+      }))
+    );
   }
   
   private async publishEvent(event: any): Promise<void> {

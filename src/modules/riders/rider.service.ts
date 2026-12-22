@@ -61,24 +61,26 @@ export class RiderService {
       return rider; // Silent ignore, don't update
     }
     
-    // Update location atomically
-    rider.location = {
-      type: 'Point',
-      coordinates: [longitude, latitude],
-    };
-    rider.lastPingAt = deviceTimestamp;
-    
-    await rider.save();
+    // Conditional, so a newer ping saved since the read above is never overwritten
+    const updated = await Rider.findOneAndUpdate(
+      { _id: riderId, lastPingAt: { $lte: deviceTimestamp } },
+      {
+        location: { type: 'Point', coordinates: [longitude, latitude] },
+        lastPingAt: deviceTimestamp,
+      },
+      { new: true }
+    );
+    if (!updated) return rider;
     
     logger.debug('Rider location updated', {
       riderId,
-      location: rider.location,
-      lastPingAt: rider.lastPingAt,
+      location: updated.location,
+      lastPingAt: updated.lastPingAt,
     });
     
-    await this.notifyTrackedOrders(rider);
+    await this.notifyTrackedOrders(updated);
     
-    return rider;
+    return updated;
   }
   
   private async notifyTrackedOrders(rider: IRider): Promise<void> {

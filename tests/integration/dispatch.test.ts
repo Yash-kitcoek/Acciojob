@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { OutboxPublisher } from '../../src/events/outbox-publisher';
 import { Order } from '../../src/modules/orders/order.model';
 import { assignmentService } from '../../src/modules/dispatch/assignment.service';
 import { DispatchAttempt } from '../../src/modules/dispatch/dispatch-attempt.model';
@@ -49,6 +50,19 @@ describe('Dispatch', () => {
     const result = await assignmentService.dispatchOrder(order.id);
     expect(result.success).toBe(false);
     expect(result.retry).toBeUndefined();
+  });
+
+  it('queues a waiting order again when Redis lost its job', async () => {
+    const lost = await createOrder();
+    const assigned = await createOrder({ status: OrderStatus.ASSIGNED });
+    const publisher = new OutboxPublisher();
+
+    await publisher.requeueLostOrders(-1000);
+    await publisher.requeueLostOrders(-1000);
+
+    expect(await dispatchQueue.getJobCountByTypes('waiting')).toBe(1);
+    expect(await dispatchQueue.getJob(`dispatch-${lost.id}`)).toBeDefined();
+    expect(await dispatchQueue.getJob(`dispatch-${assigned.id}`)).toBeUndefined();
   });
 
   it('keeps retrying past the attempt limit until a rider appears', async () => {

@@ -10,17 +10,13 @@ export async function connectDatabase(): Promise<void> {
     logger.info('✅ MongoDB connected successfully');
     
     // Verify replica set for transactions
-    const admin = mongoose.connection.db?.admin();
-    if (!admin) {
-      logger.error('Database admin interface not available');
-      process.exit(1);
-    }
-    const serverStatus = await admin.serverStatus();
+    // `hello` needs no admin privileges, unlike serverStatus, so it works for Atlas users
+    const hello = await mongoose.connection.db!.command({ hello: 1 });
     
-    if (!serverStatus.repl) {
+    if (!hello.setName) {
       logger.warn('⚠️  MongoDB is not running as a replica set - transactions will fail');
     } else {
-      logger.info(`✅ MongoDB replica set: ${serverStatus.repl.setName}`);
+      logger.info(`✅ MongoDB replica set: ${hello.setName}`);
     }
   } catch (error) {
     logger.error('❌ MongoDB connection failed:', error);
