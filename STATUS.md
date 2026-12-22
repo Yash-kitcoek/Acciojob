@@ -2,7 +2,7 @@
 
 **Last Updated**: December 22, 2026  
 **Competition Deadline**: December 26, 2026 23:59 IST  
-**Status**: Core flow implemented and tested locally; not deployed yet
+**Status**: Live at https://tomato-live-dispatch.onrender.com
 
 ---
 

@@ -8,6 +8,8 @@ Tomato Live serves 50,000 orders per day. When an order is ready, the system mus
 
 ## 🖥️ Live Demo
 
+**https://tomato-live-dispatch.onrender.com** (on a free plan: the first visit after 15 idle minutes takes about a minute)
+
 The site is a working client for the public API: place an order, see why each nearby rider can or cannot take it, watch the delivery move on the map, and run the concurrency tests from the browser. Each visitor gets separate riders in a separate city.
 
 Run it locally, with Docker running:
@@ -142,6 +144,8 @@ Last run, 22 December 2026, against MongoDB 6 (replica set) and Redis 7 in Docke
 |---|---|---|---|
 | 300 | 20 per second | 300 | p50 0.59 s, p95 0.96 s, max 1.02 s |
 
+**Live site check**, 22 December 2026: an order was assigned 1.9 s after it was marked ready and tracked to delivery; an order with no available rider was assigned 2.8 s after one came online; both race tests passed.
+
 50,000 orders a day averages 0.6 per second. This short local run does not prove a full day of production traffic.
 
 ## 📡 API Documentation
@@ -251,7 +255,7 @@ socket.on('order.status.updated', (data) => {
 
 ## 📊 Deployment
 
-**Live URL**: [To be deployed]
+**Live URL**: https://tomato-live-dispatch.onrender.com (Render, Singapore; MongoDB Atlas, Mumbai)
 
 See [DEPLOY_NOW.md](./DEPLOY_NOW.md). `render.yaml` defines the web service and queue; the database is MongoDB Atlas.
 
