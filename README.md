@@ -24,7 +24,7 @@ visit after 15 idle minutes takes about a minute.
 | Queue-driven dispatch with 30-second offers | Implemented, tested |
 | Live tracking (SSE) with ETA | Implemented, tested |
 | Delay classification | Implemented, tested |
-| AI support grounded in order data | Implemented; tested against a local stand-in for the AI provider |
+| AI support grounded in order data | Implemented; tested with a stand-in and live with Gemini |
 | OpenAPI at `/docs`, evaluation hook, simulator | Implemented, tested |
 | Route batching, surge-aware assignment | Not implemented |
 
@@ -168,10 +168,12 @@ used about 150 MB of memory in the containers.
 |---|---|---|---|---|
 | 21 Dec 2026 | Kiro AI | First scaffold, geospatial query, assignment transaction | See commit `foundation built` | Mostly replaced later |
 | 22 Dec 2026 | Claude Code | Dispatch retry, order lifecycle, tracking, demo site, deployment | Automated tests, browser and live checks | Pending author review |
+| 23 Dec 2026 | Claude Code | Load profiling, shared offer reads, token-check fix, free AI provider | Automated tests, CPU-capped containers, live questions | Pending author review |
 | 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
 ## Known limitations
 
+- AI answers took 3 to 13 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
 - Riders learn about offers by asking; there is no push notification.

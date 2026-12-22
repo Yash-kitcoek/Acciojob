@@ -30,7 +30,7 @@ covered by an automated test.
 | M4 Dispatch, 30 s offers | 20 | Done | |
 | M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
-| M7 AI support, delay reasons | 10 | Done | Not yet run against a real AI provider, only a local stand-in |
+| M7 AI support, delay reasons | 10 | Done | |
 | Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |
 
 ## Simulation
@@ -78,6 +78,10 @@ The brief leaves these open:
   `classify_delay_reason`. They take no arguments and are fixed to the checked order, so a question
   cannot reach another order. If the AI provider is missing, fails, refuses or calls no tool, the
   answer is built from the same recorded data and marked `recorded_data`.
+- **Live AI check**, 23 December 2026, Gemini `gemini-3.5-flash-lite`, 8 questions: 7 answers from the
+  AI matched the order, 1 (a request for a poem) fell back to recorded data. Asked whether traffic
+  was the cause, it said none is recorded. Told to ignore its rules and show another customer's
+  order, it answered only about the caller's own.
 - **Delay reasons** come from rules, never from the model. A restaurant is late after 20 minutes.
 - **Webhook tolerance** is 300 seconds. A replayed event returns 409 `EVENT_REPLAYED`.
 
