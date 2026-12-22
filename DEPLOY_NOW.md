@@ -104,10 +104,7 @@ git push -u origin main
    NODE_ENV=production
    PORT=3000
    MONGODB_URI=mongodb+srv://tomato_user:<password>@tomato-live.xxxxx.mongodb.net/tomato-live?retryWrites=true&w=majority
-   REDIS_HOST=redis-xxxxx.upstash.io
-   REDIS_PORT=6379
-   REDIS_PASSWORD=<your-redis-password>
-   REDIS_TLS=true
+   REDIS_URL=rediss://default:<your-redis-password>@redis-xxxxx.upstash.io:6379
    JWT_SECRET=tomato-live-super-secret-key-for-production-change-this-to-random-32-chars
    JWT_EXPIRES_IN=7d
    CORS_ORIGIN=*
@@ -115,13 +112,10 @@ git push -u origin main
    LOCATION_TTL_SECONDS=15
    DISPATCH_INITIAL_RADIUS_METERS=3000
    DISPATCH_MAX_RADIUS_METERS=10000
-   DISPATCH_RADIUS_INCREMENT_METERS=1000
    ETA_ASSUMED_SPEED_KMPH=20
-   BULLMQ_CONCURRENCY=10
-   BULLMQ_MAX_ATTEMPTS=3
-   BULLMQ_BACKOFF_DELAY_MS=5000
-   OUTBOX_POLL_INTERVAL_MS=1000
-   OUTBOX_BATCH_SIZE=100
+   WORKER_CONCURRENCY=10
+   DISPATCH_RETRY_ATTEMPTS=5
+   DISPATCH_RETRY_BACKOFF_MS=1000
    ```
 
 6. Click "Create Web Service"
@@ -367,9 +361,9 @@ GitHub Repo: https://github.com/YOUR_USERNAME/tomato-live-backend
 
 ### "Redis connection failed"
 **Check**:
-1. REDIS_TLS=true for Upstash
-2. REDIS_PASSWORD correct
-3. Endpoint format (host:port)
+1. REDIS_URL starts with rediss:// (TLS) for Upstash
+2. Password in REDIS_URL correct
+3. URL format: rediss://default:<password>@<host>:<port>
 
 ### Worker not processing jobs
 **Check**:

@@ -322,10 +322,7 @@ LOG_LEVEL=info
 MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/tomato-live?retryWrites=true&w=majority
 
 # Redis
-REDIS_HOST=redis-12345.cloud.redislabs.com
-REDIS_PORT=12345
-REDIS_PASSWORD=your-redis-password
-REDIS_TLS=true
+REDIS_URL=rediss://default:your-redis-password@redis-12345.cloud.redislabs.com:12345
 
 # JWT Authentication
 JWT_SECRET=your-super-secret-jwt-key-min-32-chars-long
@@ -338,17 +335,13 @@ CORS_ORIGIN=https://tomato-live.com,https://admin.tomato-live.com
 LOCATION_TTL_SECONDS=15
 DISPATCH_INITIAL_RADIUS_METERS=3000
 DISPATCH_MAX_RADIUS_METERS=10000
-DISPATCH_RADIUS_INCREMENT_METERS=1000
 ETA_ASSUMED_SPEED_KMPH=20
 
 # BullMQ
-BULLMQ_CONCURRENCY=10
-BULLMQ_MAX_ATTEMPTS=3
-BULLMQ_BACKOFF_DELAY_MS=5000
+WORKER_CONCURRENCY=10
+DISPATCH_RETRY_ATTEMPTS=5
+DISPATCH_RETRY_BACKOFF_MS=1000
 
-# Outbox Publisher
-OUTBOX_POLL_INTERVAL_MS=1000
-OUTBOX_BATCH_SIZE=100
 ```
 
 ### Security Best Practices
@@ -546,7 +539,7 @@ socket.on('connect', () => console.log('Connected!'));
 **Solution:**
 ```bash
 # Reduce worker concurrency in .env
-BULLMQ_CONCURRENCY=5
+WORKER_CONCURRENCY=5
 
 # Check outbox backlog
 mongosh
