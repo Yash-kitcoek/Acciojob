@@ -34,6 +34,16 @@ export function authenticate(req: AuthRequest, _res: Response, next: NextFunctio
   }
 }
 
+/** Customers see their own orders, riders the orders assigned to them. */
+export function canViewOrder(
+  user: JWTPayload,
+  order: { customerId: string; assignedRiderId?: string }
+): boolean {
+  if (user.role === 'customer') return order.customerId === user.userId;
+  if (user.role === 'rider') return order.assignedRiderId === user.userId;
+  return true;
+}
+
 export function requireRole(...roles: JWTPayload['role'][]) {
   return (req: AuthRequest, _res: Response, next: NextFunction): void => {
     if (!req.user) {

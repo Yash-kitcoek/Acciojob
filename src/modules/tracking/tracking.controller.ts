@@ -1,6 +1,6 @@
 import { Response, NextFunction } from 'express';
 import { trackingService } from './tracking.service';
-import { AuthRequest } from '../../middleware/auth';
+import { AuthRequest, canViewOrder } from '../../middleware/auth';
 import { Order } from '../orders/order.model';
 import { ForbiddenError } from '../../shared/errors';
 
@@ -10,11 +10,9 @@ export class TrackingController {
       const { orderId } = req.params;
       
       // Authorization check
-      if (req.user!.role === 'customer') {
-        const order = await Order.findById(orderId);
-        if (order && order.customerId !== req.user!.userId) {
-          throw new ForbiddenError('You can only track your own orders');
-        }
+      const order = await Order.findById(orderId);
+      if (order && !canViewOrder(req.user!, order)) {
+        throw new ForbiddenError('You can only track your own orders');
       }
       
       const snapshot = await trackingService.getTrackingSnapshot(orderId);

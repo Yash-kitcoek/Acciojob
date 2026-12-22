@@ -85,6 +85,17 @@ describe('Orders API', () => {
     expect((await post(`/api/orders/${orderId}/cancel`, token('customer', 'other'))).status).toBe(403);
   });
 
+  it('shows an order only to its customer and its assigned rider', async () => {
+    const { orderId, rider } = await assignedOrder();
+    const view = (bearer: string) =>
+      request(app).get(`/api/orders/${orderId}`).set('Authorization', `Bearer ${bearer}`);
+
+    expect((await view(customer)).status).toBe(200);
+    expect((await view(rider)).status).toBe(200);
+    expect((await view(token('customer', 'other'))).status).toBe(403);
+    expect((await view(token('rider', 'other'))).status).toBe(403);
+  });
+
   it('stays consistent when cancel races with dispatch', async () => {
     for (let i = 0; i < 10; i++) {
       await clearDatabase();

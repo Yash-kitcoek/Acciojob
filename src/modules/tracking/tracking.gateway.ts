@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../../config/env';
 import { redis } from '../../config/redis';
 import { JWTPayload, OrderStatus } from '../../shared/types';
+import { canViewOrder } from '../../middleware/auth';
 import { Order } from '../orders/order.model';
 import { logger } from '../../shared/logger';
 
@@ -75,7 +76,6 @@ export class TrackingGateway {
   
   private async handleTrackOrder(socket: AuthenticatedSocket, orderId: string): Promise<void> {
     try {
-      // Authorization: verify customer owns the order
       const order = await Order.findById(orderId);
       
       if (!order) {
@@ -83,7 +83,7 @@ export class TrackingGateway {
         return;
       }
       
-      if (socket.user!.role === 'customer' && order.customerId !== socket.user!.userId) {
+      if (!canViewOrder(socket.user!, order)) {
         socket.emit('error', { message: 'You can only track your own orders' });
         return;
       }

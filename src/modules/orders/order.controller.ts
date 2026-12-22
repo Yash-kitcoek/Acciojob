@@ -1,6 +1,6 @@
 import { Response, NextFunction } from 'express';
 import { orderService } from './order.service';
-import { AuthRequest } from '../../middleware/auth';
+import { AuthRequest, canViewOrder } from '../../middleware/auth';
 import { ForbiddenError } from '../../shared/errors';
 
 export class OrderController {
@@ -30,8 +30,7 @@ export class OrderController {
       const { orderId } = req.params;
       const order = await orderService.getOrder(orderId);
       
-      // Authorization: customer can only see their own orders
-      if (req.user!.role === 'customer' && order.customerId !== req.user!.userId) {
+      if (!canViewOrder(req.user!, order)) {
         throw new ForbiddenError('You can only access your own orders');
       }
       
