@@ -16,9 +16,9 @@ covered by an automated test.
 | `POST /api/riders/:id/location` | Done | `riders/rider.service.ts` | `riders.test.ts` |
 | `GET /api/riders/:id/offers` | Done | `dispatch/offer.service.ts` | `riders.test.ts` |
 | `POST /api/riders/:id/offers/:offerId/accept` | Done | `dispatch/offer.service.ts` | `riders.test.ts`, `offers.test.ts` |
-| `GET /api/orders/:id/track` | Missing: Socket.IO and `/api/tracking/:orderId` exist | | |
-| `POST /api/support/ask` | Missing | | |
-| `GET /docs` | Missing | | |
+| `GET /api/orders/:id/track` (SSE) | Done | `tracking/tracking.hub.ts` | `tracking.test.ts` |
+| `POST /api/support/ask` | Done | `support/support.service.ts` | `support.test.ts` |
+| `GET /docs` | Done | `docs/openapi.ts` | `docs.test.ts` |
 
 ## Mandatory requirements
 
@@ -28,10 +28,10 @@ covered by an automated test.
 | M2 State machine, idempotency | 15 | Done | |
 | M3 Rider locations, 60 s offline | 10 | Done | |
 | M4 Dispatch, 30 s offers | 20 | Done | |
-| M5 Live tracking, ETA | 15 | Partial | SSE route with snapshot and heartbeat |
+| M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
-| M7 AI support, delay reasons | 10 | Missing | All of it |
-| Engineering | 10 | Partial | OpenAPI, README and ARCHITECTURE updates, simulation against the deployed site |
+| M7 AI support, delay reasons | 10 | Done | Not yet run against the real Claude API, only a local stand-in |
+| Engineering | 10 | Partial | README and ARCHITECTURE updates, simulation against the deployed site |
 
 ## Simulation
 
@@ -68,6 +68,15 @@ The brief leaves these open:
 - **No rider**: retried with backoff of up to 30 seconds, over 3 km growing to 10 km, for 60
   minutes. After that the order stays `NO_RIDER_AVAILABLE` until it is cancelled.
 - **Location body**: `{ "lat", "lng", "timestamp" }`; `timestamp` is optional, ISO 8601 or Unix.
+- **Tracking** uses SSE. Every event is the complete current state, so a client that reconnects
+  or misses an event is never wrong. Before pickup, the ETA goes through the restaurant.
+- **Support request**: `{ "order_id", "question" }`. Another customer's order and an unknown one
+  both return the same 404.
+- **Support tools** are `get_order_details`, `get_order_tracking`, `get_dispatch_status` and
+  `classify_delay_reason`. They take no arguments and are fixed to the checked order, so a question
+  cannot reach another order. If the AI provider is missing, fails, refuses or calls no tool, the
+  answer is built from the same recorded data and marked `recorded_data`.
+- **Delay reasons** come from rules, never from the model. A restaurant is late after 20 minutes.
 - **Webhook tolerance** is 300 seconds. A replayed event returns 409 `EVENT_REPLAYED`.
 
 | From | To | Who |
@@ -83,5 +92,5 @@ The brief leaves these open:
 
 1. Orders, payment webhook, evaluator hook. **Done**
 2. Rider location route, 30-second offers, accept, expiry, next rider, race tests. **Done**
-3. SSE tracking with ETA, AI support, OpenAPI.
+3. SSE tracking with ETA, AI support, OpenAPI. **Done**
 4. Demo site on the new contract, load test, README and ARCHITECTURE, deployment.
