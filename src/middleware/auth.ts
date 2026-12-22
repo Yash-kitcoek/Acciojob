@@ -1,8 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
+import { createSecretKey } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import { UnauthorizedError, ForbiddenError } from '../shared/errors';
 import { JWTPayload } from '../shared/types';
+
+// As a key object, because given a string jsonwebtoken first tries to parse it as a public key,
+// which was 9% of all CPU under load
+const secret = createSecretKey(Buffer.from(env.JWT_SECRET));
 
 export interface AuthRequest extends Request {
   user?: JWTPayload;
@@ -18,7 +23,7 @@ export function authenticate(req: AuthRequest, _res: Response, next: NextFunctio
     
     const token = authHeader.substring(7);
     
-    const decoded = jwt.verify(token, env.JWT_SECRET, {
+    const decoded = jwt.verify(token, secret, {
       issuer: env.JWT_ISSUER,
       audience: env.JWT_AUDIENCE,
     }) as JWTPayload;
@@ -35,7 +40,7 @@ export function authenticate(req: AuthRequest, _res: Response, next: NextFunctio
 }
 
 export function signToken(role: JWTPayload['role'], userId: string): string {
-  return jwt.sign({ userId, role }, env.JWT_SECRET, {
+  return jwt.sign({ userId, role }, secret, {
     issuer: env.JWT_ISSUER,
     audience: env.JWT_AUDIENCE,
     expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],

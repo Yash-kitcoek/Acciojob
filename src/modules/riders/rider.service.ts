@@ -39,9 +39,10 @@ export class RiderService {
     
     const rider = await Rider.findOneAndUpdate(
       { _id: riderId, lastPingAt: { $lte: recordedAt } },
-      { location: { type: 'Point', coordinates: [lng, lat] }, lastPingAt: recordedAt },
-      { new: true }
-    );
+      { location: { type: 'Point', coordinates: [lng, lat] }, lastPingAt: recordedAt }
+    )
+      .select('availableCapacityUnits totalCapacityUnits')
+      .lean();
     
     if (!rider) {
       if (!(await Rider.exists({ _id: riderId }))) {
