@@ -6,7 +6,7 @@ import { AppError, ConflictError, NotFoundError, ValidationError } from '../../s
 import { logger } from '../../shared/logger';
 import { OrderStatus, PaymentStatus } from '../../shared/types';
 import { Order } from '../orders/order.model';
-import { trackingGateway } from '../tracking/tracking.gateway';
+import { trackingHub } from '../tracking/tracking.hub';
 import { PaymentEvent } from './payment-event.model';
 
 const eventSchema = z.object({
@@ -88,6 +88,7 @@ export class PaymentService {
         }
         
         order.status = OrderStatus.ACCEPTED;
+        order.acceptedAt = new Date();
         order.paymentStatus = PaymentStatus.PAID;
         await order.save({ session });
       });
@@ -99,7 +100,7 @@ export class PaymentService {
     }
     
     logger.info('Payment accepted', { orderId, eventId: event.id });
-    trackingGateway.broadcastOrderUpdate(orderId, OrderStatus.ACCEPTED);
+    trackingHub.notify(orderId);
     return orderId;
   }
 }

@@ -2,6 +2,7 @@ import path from 'path';
 import express, { Application } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env';
 import { errorHandler } from './middleware/error-handler';
 import { apiLimiter, demoLimiter } from './middleware/rate-limit';
@@ -10,9 +11,10 @@ import { apiLimiter, demoLimiter } from './middleware/rate-limit';
 import healthRoutes from './modules/health/health.routes';
 import orderRoutes from './modules/orders/order.routes';
 import riderRoutes from './modules/riders/rider.routes';
-import trackingRoutes from './modules/tracking/tracking.routes';
 import paymentRoutes from './modules/payments/payment.routes';
 import evaluationRoutes from './modules/evaluation/evaluation.routes';
+import supportRoutes from './modules/support/support.routes';
+import { openapi } from './docs/openapi';
 import demoRoutes from './modules/demo/demo.routes';
 
 export function createApp(): Application {
@@ -27,7 +29,6 @@ export function createApp(): Application {
       contentSecurityPolicy: {
         directives: {
           'img-src': ["'self'", 'data:', 'https://tile.openstreetmap.org'],
-          'connect-src': ["'self'", 'ws:', 'wss:'],
         },
       },
       // OpenStreetMap requires a referrer on tile requests
@@ -55,7 +56,10 @@ export function createApp(): Application {
   app.use('/health', healthRoutes);
   app.use('/api/orders', orderRoutes);
   app.use('/api/riders', riderRoutes);
-  app.use('/api/tracking', trackingRoutes);
+  app.use('/api/support', supportRoutes);
+  
+  app.get('/openapi.json', (_req, res) => res.json(openapi));
+  app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   
   if (env.ENABLE_EVAL_ACTORS === 'true') {
     app.use('/api/eval', evaluationRoutes);

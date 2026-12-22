@@ -7,7 +7,7 @@ import { DispatchStatus, EventType, OfferStatus, OrderStatus } from '../../share
 import { IOrder, Order } from '../orders/order.model';
 import { IRider, Rider } from '../riders/rider.model';
 import { riderService } from '../riders/rider.service';
-import { trackingGateway } from '../tracking/tracking.gateway';
+import { trackingHub } from '../tracking/tracking.hub';
 import { Assignment } from './assignment.model';
 import { DispatchAttempt } from './dispatch-attempt.model';
 import { IOffer, Offer } from './offer.model';
@@ -166,7 +166,7 @@ export class OfferService {
     });
     
     logger.info('Offer accepted', { orderId: offer.orderId, riderId, offerId });
-    trackingGateway.broadcastOrderUpdate(offer.orderId, DispatchStatus.ASSIGNED);
+    trackingHub.notify(offer.orderId);
     return offer;
   }
   

@@ -7,7 +7,7 @@ import { Assignment } from '../dispatch/assignment.model';
 import { offerService } from '../dispatch/offer.service';
 import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
-import { trackingGateway } from '../tracking/tracking.gateway';
+import { trackingHub } from '../tracking/tracking.hub';
 import {
   AssignmentStatus,
   DispatchStatus,
@@ -185,7 +185,7 @@ export class OrderService {
     });
     
     logger.info('Order status updated', { orderId, status: order.status, actor: actor.userId });
-    trackingGateway.broadcastOrderUpdate(orderId, order.status);
+    trackingHub.notify(orderId);
     return order;
   }
   

@@ -1,7 +1,6 @@
 import { Rider, IRider } from './rider.model';
 import { Order } from '../orders/order.model';
-import { trackingGateway } from '../tracking/tracking.gateway';
-import { trackingService } from '../tracking/tracking.service';
+import { trackingHub } from '../tracking/tracking.hub';
 import { OrderStatus } from '../../shared/types';
 import { NotFoundError, ValidationError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
@@ -51,33 +50,20 @@ export class RiderService {
       return false;
     }
     
-    await this.notifyTrackedOrders(rider);
+    await this.notifyTrackedOrders(riderId);
     return true;
   }
   
-  private async notifyTrackedOrders(rider: IRider): Promise<void> {
+  private async notifyTrackedOrders(riderId: string): Promise<void> {
     try {
       const orders = await Order.find({
-        assignedRiderId: rider.id,
+        assignedRiderId: riderId,
         status: { $in: [OrderStatus.READY, OrderStatus.PICKED_UP] },
-      });
-      const [lng, lat] = rider.location.coordinates;
-      
-      for (const order of orders) {
-        trackingGateway.broadcastLocationUpdate(order.id, {
-          orderId: order.id,
-          location: { lat, lng },
-          recordedAt: rider.lastPingAt,
-          orderStatus: order.status,
-          etaMinutes: trackingService.calculateETA(
-            rider.location.coordinates,
-            order.deliveryLocation.coordinates
-          ),
-        });
-      }
+      }).select('_id');
+      for (const order of orders) trackingHub.notify(order.id);
     } catch (error) {
       // The ping is already saved; a failed notification must not reject it
-      logger.error('Failed to notify tracked orders', { riderId: rider.id, error });
+      logger.error('Failed to notify tracked orders', { riderId, error });
     }
   }
   

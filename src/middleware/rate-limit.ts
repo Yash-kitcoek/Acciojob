@@ -14,15 +14,20 @@ const limiter = (windowMs: number, max: number, message: string, keyGenerator?: 
   });
 
 // Per token, not per address: many riders and customers can share one network
+const byToken = (req: Request) =>
+  req.headers.authorization
+    ? createHash('sha256').update(req.headers.authorization).digest('hex')
+    : req.ip!;
+
 export const apiLimiter = limiter(
   env.RATE_LIMIT_WINDOW_MS,
   env.RATE_LIMIT_MAX_REQUESTS,
   'Too many requests, please try again later',
-  (req) =>
-    req.headers.authorization
-      ? createHash('sha256').update(req.headers.authorization).digest('hex')
-      : req.ip!
+  byToken
 );
+
+// Each question can cost money at the AI provider
+export const supportLimiter = limiter(60000, 30, 'Too many questions, please wait a minute', byToken);
 
 export const demoLimiter = limiter(60000, 20, 'Too many demo requests, please wait a minute');
 

@@ -1,116 +1,75 @@
 import { Order } from '../orders/order.model';
 import { Rider } from '../riders/rider.model';
 import { NotFoundError } from '../../shared/errors';
+import { OrderStatus } from '../../shared/types';
 import { env } from '../../config/env';
 
+type Coordinates = [number, number];
+
 export interface TrackingSnapshot {
-  orderId: string;
+  order_id: string;
   status: string;
-  rider: {
-    location: {
-      latitude: number;
-      longitude: number;
-    };
-    lastPingAt: Date;
-  } | null;
-  etaMinutes: number | null;
+  dispatch_status: string;
+  rider: { lat: number; lng: number; recorded_at: Date; is_stale: boolean } | null;
+  /** Straight-line estimate; null when there is no fresh rider position to base it on. */
+  eta_minutes: number | null;
 }
 
 export class TrackingService {
-  async getTrackingSnapshot(orderId: string): Promise<TrackingSnapshot> {
+  async getSnapshot(orderId: string): Promise<TrackingSnapshot> {
     const order = await Order.findById(orderId);
-    
     if (!order) {
       throw new NotFoundError('Order');
     }
     
-    if (!order.assignedRiderId) {
-      return {
-        orderId,
-        status: order.status,
-        rider: null,
-        etaMinutes: null,
-      };
-    }
-    
-    const rider = await Rider.findById(order.assignedRiderId);
-    
-    if (!rider) {
-      return {
-        orderId,
-        status: order.status,
-        rider: null,
-        etaMinutes: null,
-      };
-    }
-    
-    const eta = this.calculateETA(
-      rider.location.coordinates,
-      order.deliveryLocation.coordinates
-    );
-    
-    return {
-      orderId,
+    const active = [OrderStatus.READY, OrderStatus.PICKED_UP].includes(order.status);
+    const rider =
+      active && order.assignedRiderId ? await Rider.findById(order.assignedRiderId) : null;
+    const base = {
+      order_id: order.id,
       status: order.status,
-      rider: {
-        location: {
-          latitude: rider.location.coordinates[1],
-          longitude: rider.location.coordinates[0],
-        },
-        lastPingAt: rider.lastPingAt,
-      },
-      etaMinutes: eta,
+      dispatch_status: order.dispatchStatus,
+    };
+    if (!rider) {
+      return { ...base, rider: null, eta_minutes: null };
+    }
+    
+    const [lng, lat] = rider.location.coordinates;
+    const isStale = Date.now() - rider.lastPingAt.getTime() > env.LOCATION_TTL_SECONDS * 1000;
+    // Before pickup the rider still has to go to the restaurant first
+    const stops: Coordinates[] =
+      order.status === OrderStatus.READY ? [order.restaurantLocation.coordinates] : [];
+    return {
+      ...base,
+      rider: { lat, lng, recorded_at: rider.lastPingAt, is_stale: isStale },
+      eta_minutes: isStale
+        ? null
+        : this.calculateETA([[lng, lat], ...stops, order.deliveryLocation.coordinates]),
     };
   }
   
   /**
-   * Calculate ETA using straight-line distance (Haversine) and assumed speed.
+   * Minutes to travel through the points in straight lines at an assumed speed.
    * This is a simple estimate - road routing would be more accurate.
    */
-  calculateETA(
-    riderCoords: [number, number],
-    destinationCoords: [number, number]
-  ): number {
-    const distanceKm = this.haversineDistance(
-      riderCoords[1],
-      riderCoords[0],
-      destinationCoords[1],
-      destinationCoords[0]
-    );
-    
-    const timeHours = distanceKm / env.ETA_ASSUMED_SPEED_KMPH;
-    const timeMinutes = Math.ceil(timeHours * 60) + env.ETA_BUFFER_MINUTES;
-    
-    // Apply minimum ETA
-    return Math.max(timeMinutes, env.ETA_MIN_MINUTES);
+  calculateETA(path: Coordinates[]): number {
+    const distanceKm = path
+      .slice(1)
+      .reduce((sum, point, i) => sum + this.haversineDistance(path[i], point), 0);
+    const minutes =
+      Math.ceil((distanceKm / env.ETA_ASSUMED_SPEED_KMPH) * 60) + env.ETA_BUFFER_MINUTES;
+    return Math.max(minutes, env.ETA_MIN_MINUTES);
   }
   
-  /**
-   * Haversine distance in kilometers between two lat/lng points.
-   */
-  private haversineDistance(
-    lat1: number,
-    lon1: number,
-    lat2: number,
-    lon2: number
-  ): number {
+  private haversineDistance([lon1, lat1]: Coordinates, [lon2, lat2]: Coordinates): number {
     const R = 6371; // Earth's radius in km
-    const dLat = this.toRadians(lat2 - lat1);
-    const dLon = this.toRadians(lon2 - lon1);
-    
+    const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
+    const dLat = toRadians(lat2 - lat1);
+    const dLon = toRadians(lon2 - lon1);
     const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(this.toRadians(lat1)) *
-        Math.cos(this.toRadians(lat2)) *
-        Math.sin(dLon / 2) *
-        Math.sin(dLon / 2);
-    
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
-  }
-  
-  private toRadians(degrees: number): number {
-    return (degrees * Math.PI) / 180;
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 }
 

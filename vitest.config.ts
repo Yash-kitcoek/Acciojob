@@ -1,6 +1,15 @@
+import path from 'path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // Vite 5 cannot resolve this wildcard export of the SDK; Node can
+      '@anthropic-ai/sdk/helpers/beta/json-schema': path.resolve(
+        'node_modules/@anthropic-ai/sdk/helpers/beta/json-schema.mjs'
+      ),
+    },
+  },
   test: {
     globals: true,
     environment: 'node',
@@ -21,6 +30,7 @@ export default defineConfig({
       RATE_LIMIT_MAX_REQUESTS: '1000',
       PAYMENT_WEBHOOK_SECRET: 'test-only-webhook-secret',
       ENABLE_EVAL_ACTORS: 'true',
+      ANTHROPIC_API_KEY: '', // tests never call the real API, even if .env has a key
       DEMO_MODE: 'true',
       LOG_LEVEL: 'error',
     },

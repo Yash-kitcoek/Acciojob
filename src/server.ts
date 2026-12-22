@@ -2,7 +2,7 @@ import { createServer } from 'http';
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { disconnectRedis } from './config/redis';
-import { trackingGateway } from './modules/tracking/tracking.gateway';
+import { trackingHub } from './modules/tracking/tracking.hub';
 import { logger } from './shared/logger';
 import { env } from './config/env';
 
@@ -17,9 +17,6 @@ async function startServer() {
     // Create HTTP server
     const httpServer = createServer(app);
     
-    // Initialize WebSocket gateway
-    trackingGateway.initialize(httpServer);
-    
     // Start listening
     httpServer.listen(env.PORT, () => {
       logger.info(`✅ API server running on port ${env.PORT}`);
@@ -31,8 +28,11 @@ async function startServer() {
     const shutdown = async () => {
       logger.info('Shutting down server...');
       
-      // Closes the sockets and the HTTP server they are attached to
-      await trackingGateway.close();
+      // Tracking streams never end by themselves, so end them or the server cannot close
+      const closed = new Promise((resolve) => httpServer.close(resolve));
+      await trackingHub.close();
+      httpServer.closeIdleConnections();
+      await closed;
       logger.info('HTTP server closed');
       
       await disconnectDatabase();

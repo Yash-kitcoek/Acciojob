@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { orderController } from './order.controller';
+import { trackingController } from '../tracking/tracking.controller';
 import { authenticate, requireRole } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
 import { createOrderSchema, orderIdSchema, updateStatusSchema } from './order.validation';
@@ -26,6 +27,12 @@ router.get(
   '/:id',
   validate(orderIdSchema),
   (req, res, next) => orderController.getOrder(req, res, next)
+);
+
+router.get(
+  '/:id/track',
+  validate(orderIdSchema),
+  (req, res, next) => trackingController.trackOrder(req, res, next)
 );
 
 // Who may make which change is decided in order.service.ts
