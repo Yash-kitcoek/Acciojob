@@ -31,6 +31,7 @@ async function call(method: string, path: string, token?: string, body?: object 
         ...(token && { Authorization: `Bearer ${token}` }),
         ...headers,
       },
+      signal: AbortSignal.timeout(20000),
       body: typeof body === 'object' ? JSON.stringify(body) : body,
     });
     const json = await response.json();
