@@ -184,6 +184,7 @@ export class OrderService {
       return order;
     });
     
+    if (to === OrderStatus.CANCELLED) offerService.forgetOpenOffers();
     logger.info('Order status updated', { orderId, status: order.status, actor: actor.userId });
     trackingHub.notify(orderId);
     return order;

@@ -21,7 +21,14 @@ export interface DispatchResult {
 /** An order that still needs a rider. Every write that depends on this repeats the condition. */
 const needsRider = { status: OrderStatus.READY, assignedRiderId: null };
 
+type OpenOffer = Pick<IOffer, 'orderId' | 'riderId' | 'expiresAt'> & { _id: unknown };
+
+const OPEN_OFFERS_MAX_AGE_MS = 500;
+
 export class OfferService {
+  private openOffers: Promise<OpenOffer[]> | null = null;
+  private openOffersReadAt = 0;
+  
   /**
    * Offers a ready order to the nearest eligible rider who has not had a turn yet.
    * Safe to run any number of times at once: at most one live offer can exist per order.
@@ -49,6 +56,7 @@ export class OfferService {
     
     for (const rider of candidates) {
       const result = await this.createOffer(order, rider, attemptNo, candidates.length);
+      if (result?.offer) this.forgetOpenOffers();
       if (result) return result;
     }
     
@@ -171,6 +179,7 @@ export class OfferService {
       return offer!;
     });
     
+    this.forgetOpenOffers();
     logger.info('Offer accepted', { orderId: offer.orderId, riderId, offerId });
     trackingHub.notify(offer.orderId);
     return offer;
@@ -242,12 +251,30 @@ export class OfferService {
     return true;
   }
   
-  async getOpenOffers(riderId: string): Promise<IOffer[]> {
-    return Offer.find({
-      riderId,
-      status: OfferStatus.PENDING,
-      expiresAt: { $gt: new Date() },
-    }).sort({ expiresAt: 1 });
+  /**
+   * Every rider asks for offers again and again, so all of them share one read of the open
+   * offers instead of making a query each. An offer can show up to half a second late; accepting
+   * always checks the database.
+   */
+  async getOpenOffers(riderId: string): Promise<OpenOffer[]> {
+    if (!this.openOffers || Date.now() - this.openOffersReadAt > OPEN_OFFERS_MAX_AGE_MS) {
+      this.openOffersReadAt = Date.now();
+      const read = Offer.find({ status: OfferStatus.PENDING })
+        .sort({ expiresAt: 1 })
+        .select('orderId riderId expiresAt')
+        .lean<OpenOffer[]>()
+        .exec();
+      this.openOffers = read;
+      read.catch(() => this.forgetOpenOffers()); // so the next request tries again
+    }
+    const now = Date.now();
+    const offers = await this.openOffers;
+    return offers.filter((o) => o.riderId === riderId && o.expiresAt.getTime() > now);
+  }
+  
+  /** Call after changing offers, so this process never shows its own change late. */
+  forgetOpenOffers(): void {
+    this.openOffers = null;
   }
 }
 

@@ -50,7 +50,10 @@ export class RiderService {
       return false;
     }
     
-    await this.notifyTrackedOrders(riderId);
+    // A rider with every slot free carries nothing, so nobody is watching them
+    if (rider.availableCapacityUnits < rider.totalCapacityUnits) {
+      await this.notifyTrackedOrders(riderId);
+    }
     return true;
   }
   

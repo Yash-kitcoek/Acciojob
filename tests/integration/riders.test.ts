@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import mongoose from 'mongoose';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { Offer } from '../../src/modules/dispatch/offer.model';
@@ -40,6 +41,23 @@ describe('Rider offers', () => {
 
     expect((await get(`/api/riders/${riderId}/offers`, as(riderId))).body).toEqual({ offers: [] });
     expect((await post(path, as(riderId))).body.error.code).toBe('OFFER_NOT_PENDING');
+  });
+
+  it('shares one database read between riders who ask at the same time', async () => {
+    const { riderId, offerId } = await offered();
+    const other = (await createRider()).id;
+    let reads = 0;
+    mongoose.set('debug', (collection: string) => { if (collection === 'offers') reads++; });
+    const lists = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => {
+        const id = i % 2 ? riderId : other;
+        return get(`/api/riders/${id}/offers`, as(id));
+      })
+    );
+    mongoose.set('debug', false);
+    expect(reads).toBe(1);
+    lists.forEach(({ body }, i) =>
+      expect(body.offers.map((o: any) => o.offer_id)).toEqual(i % 2 ? [offerId] : []));
   });
 
   it('refuses a late accept even before the expiry job has run', async () => {

@@ -38,7 +38,7 @@ export class RiderController {
   async getOffers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const offers = await offerService.getOpenOffers(req.params.id);
-      res.json({ offers: offers.map((o) => ({ offer_id: o.id, order_id: o.orderId })) });
+      res.json({ offers: offers.map((o) => ({ offer_id: o._id, order_id: o.orderId })) });
     } catch (error) {
       next(error);
     }
