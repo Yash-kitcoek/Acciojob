@@ -30,7 +30,7 @@ covered by an automated test.
 | M4 Dispatch, 30 s offers | 20 | Done | |
 | M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
-| M7 AI support, delay reasons | 10 | Done | Not yet run against the real Claude API, only a local stand-in |
+| M7 AI support, delay reasons | 10 | Done | Not yet run against a real AI provider, only a local stand-in |
 | Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |
 
 ## Simulation

@@ -61,24 +61,29 @@ describe('Support without an AI provider', () => {
   });
 });
 
-/** Stands in for the Claude API: replies with the queued messages and records the requests. */
-describe('Support with Claude', () => {
+/** Stands in for the AI provider: replies with the queued messages and records the requests. */
+describe('Support with an AI provider', () => {
   let server: Server;
   const requests: any[] = [];
   const replies: (object | number)[] = [];
-  const message = (content: object[], stop_reason: string) => ({
-    id: 'msg_1',
-    type: 'message',
-    role: 'assistant',
-    model: 'claude-opus-5-6',
-    content,
-    stop_reason,
-    stop_sequence: null,
-    usage: { input_tokens: 1, output_tokens: 1 },
-  });
-  const callTool = (name: string, input = {}) =>
-    message([{ type: 'tool_use', id: `toolu_${name}`, name, input }], 'tool_use');
-  const say = (text: string) => message([{ type: 'text', text }], 'end_turn');
+  const reply = (message: object, finish_reason: string) => ({ choices: [{ message, finish_reason }] });
+  const callTool = (name: string, args = {}) =>
+    reply(
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: `call_${name}`,
+            type: 'function',
+            function: { name, arguments: JSON.stringify(args) },
+            extra_content: { google: { thought_signature: 'sig' } },
+          },
+        ],
+      },
+      'tool_calls'
+    );
+  const say = (content: string) => reply({ role: 'assistant', content }, 'stop');
 
   beforeAll(async () => {
     server = createServer((req, res) => {
@@ -86,25 +91,25 @@ describe('Support with Claude', () => {
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
         requests.push(JSON.parse(body));
-        const reply = replies.shift() ?? 400;
-        res.writeHead(typeof reply === 'number' ? reply : 200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(typeof reply === 'number' ? { type: 'error', error: { type: 'x', message: 'x' } } : reply));
+        const next = replies.shift() ?? 400;
+        res.writeHead(typeof next === 'number' ? next : 200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(typeof next === 'number' ? { error: { message: 'x' } } : next));
       });
     });
     await new Promise<void>((resolve) => server.listen(0, resolve));
-    process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    env.ANTHROPIC_API_KEY = 'test-key';
+    env.SUPPORT_AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    env.SUPPORT_AI_API_KEY = 'test-key';
   });
   beforeEach(async () => {
     requests.length = replies.length = 0;
     await clearDatabase();
   });
   afterAll(() => {
-    env.ANTHROPIC_API_KEY = '';
+    env.SUPPORT_AI_API_KEY = '';
     server.close();
   });
 
-  it('gives Claude real order data through the tools and returns its reply', async () => {
+  it('gives the model real order data through the tools and returns its reply', async () => {
     const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(45) });
     replies.push(callTool('classify_delay_reason'), say('The restaurant needs a little longer.'));
 
@@ -115,9 +120,11 @@ describe('Support with Claude', () => {
       source: 'ai',
       tools_called: ['classify_delay_reason'],
     });
-    const result = requests[1].messages.at(-1).content[0];
-    expect(result.type).toBe('tool_result');
-    expect(JSON.stringify(result.content)).toContain('RESTAURANT_PREPARATION_DELAY');
+    const [call, result] = requests[1].messages.slice(-2);
+    expect(result).toMatchObject({ role: 'tool', tool_call_id: 'call_classify_delay_reason' });
+    expect(result.content).toContain('RESTAURANT_PREPARATION_DELAY');
+    // Gemini rejects the follow-up unless its own fields come back unchanged
+    expect(call.tool_calls[0].extra_content.google.thought_signature).toBe('sig');
   });
 
   it('cannot be steered to another order', async () => {
@@ -131,11 +138,9 @@ describe('Support with Claude', () => {
     expect(result).not.toContain('999');
     // Nothing that identifies the customer or the address reaches the provider
     expect(JSON.stringify(requests)).not.toMatch(/customer-1|18\.53/);
-    expect(requests[1].messages).toHaveLength(3);
-    expect(requests[0].thread).toBeUndefined();
   });
 
-  it('stops calling Claude after the daily limit', async () => {
+  it('stops calling the model after the daily limit', async () => {
     const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
     const limit = env.SUPPORT_AI_DAILY_LIMIT;
     env.SUPPORT_AI_DAILY_LIMIT = 0;
@@ -144,12 +149,19 @@ describe('Support with Claude', () => {
     expect([status, body.source, requests.length]).toEqual([200, 'recorded_data', 0]);
   });
 
-  it('falls back to recorded data when Claude fails, refuses or looks nothing up', async () => {
+  it('falls back to recorded data when the model fails, refuses, loops or looks nothing up', async () => {
     const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
     const expected = 'The restaurant has your order and is preparing it.';
-    for (const reply of [400, message([], 'refusal'), say('It is 2 minutes away, stuck in traffic!')]) {
+    const loop = Array.from({ length: 9 }, () => callTool('get_order_details'));
+    for (const bad of [
+      [429],
+      [reply({ role: 'assistant', content: null }, 'content_filter')],
+      [callTool('no_such_tool'), say('It is 2 minutes away!')],
+      [say('It is 2 minutes away, stuck in traffic!')],
+      loop,
+    ]) {
       replies.length = 0;
-      replies.push(reply);
+      replies.push(...bad);
       const { status, body } = await ask(order.id, 'Where is my order?');
       expect([status, body.source, body.answer]).toEqual([200, 'recorded_data', expected]);
     }

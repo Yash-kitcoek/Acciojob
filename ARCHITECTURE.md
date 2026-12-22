@@ -15,7 +15,7 @@ flowchart LR
   API & W -.->|order changed| Q
   Q -.->|pub/sub| API
   API ==>|SSE| C
-  API -->|tools| AI[Claude API]
+  API -->|tools| AI[AI provider]
 ```
 
 | Module | Responsibility |
@@ -163,7 +163,7 @@ through the restaurant. If the rider was last seen over 60 seconds ago, there is
 ## AI support
 
 `POST /api/support/ask` checks access first. Another customer's order and an unknown one return the
-same 404. Claude then answers using four read-only tools:
+same 404. The model then answers using four read-only tools:
 
 | Tool | Returns |
 |---|---|
@@ -185,7 +185,8 @@ The model can still word a fact badly. The structured `delay` field never comes 
 `LOCATION_STALE`, `NO_DELAY_OBSERVED`, `ORDER_CLOSED`, `INSUFFICIENT_DATA`. Traffic is never named,
 because there is no traffic data.
 
-The provider and model are set by `SUPPORT_AI_PROVIDER` and `SUPPORT_AI_MODEL`. At most
+The provider is anything that speaks OpenAI's chat format, set by `SUPPORT_AI_BASE_URL` and
+`SUPPORT_AI_MODEL`: Gemini by default, or Groq by changing settings only. At most
 `SUPPORT_AI_DAILY_LIMIT` questions a day (200) go to the AI, because test tokens are public.
 
 ## Data model

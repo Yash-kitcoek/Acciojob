@@ -30,11 +30,14 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   WORKER_CONCURRENCY: z.string().transform(Number).default('5'),
   RATE_LIMIT_WINDOW_MS: z.string().transform(Number).default('60000'),
-  SUPPORT_AI_PROVIDER: z.enum(['anthropic', 'none']).default('anthropic'),
-  SUPPORT_AI_MODEL: z.string().default('claude-opus-5-6'),
+  SUPPORT_AI_API_KEY: z.string().trim().optional(),
+  SUPPORT_AI_BASE_URL: z
+    .string()
+    .url()
+    .default('https://generativelanguage.googleapis.com/v1beta/openai'),
+  SUPPORT_AI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   SUPPORT_AI_DAILY_LIMIT: z.string().transform(Number).default('200'),
   SUPPORT_AI_TIMEOUT_SECONDS: z.string().transform(Number).default('25'),
-  ANTHROPIC_API_KEY: z.string().optional(),
   PREPARATION_THRESHOLD_MINUTES: z.string().transform(Number).default('20'),
   ENABLE_EVAL_ACTORS: z.enum(['true', 'false']).default('false'),
   DEMO_MODE: z.enum(['true', 'false']).default('false'),

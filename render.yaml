@@ -21,7 +21,7 @@ services:
         value: "true"
       - key: PAYMENT_WEBHOOK_SECRET
         sync: false # Entered in the dashboard
-      - key: ANTHROPIC_API_KEY
+      - key: SUPPORT_AI_API_KEY
         sync: false # Optional: without it, support answers use recorded data only
       - key: RATE_LIMIT_MAX_REQUESTS
         value: "1200"

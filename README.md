@@ -24,7 +24,7 @@ visit after 15 idle minutes takes about a minute.
 | Queue-driven dispatch with 30-second offers | Implemented, tested |
 | Live tracking (SSE) with ETA | Implemented, tested |
 | Delay classification | Implemented, tested |
-| AI support grounded in order data | Implemented; tested against a local stand-in for the Claude API |
+| AI support grounded in order data | Implemented; tested against a local stand-in for the AI provider |
 | OpenAPI at `/docs`, evaluation hook, simulator | Implemented, tested |
 | Route batching, surge-aware assignment | Not implemented |
 
@@ -112,7 +112,7 @@ npm run build && node --env-file=.env.demo dist/all.js
 | `PAYMENT_WEBHOOK_SECRET` | Signs payment webhooks. The app does not start without it |
 | `ENABLE_EVAL_ACTORS` | `true` turns on `POST /api/eval/actors`, which hands out tokens |
 | `DEMO_MODE` | `true` serves the site and `/api/demo` |
-| `ANTHROPIC_API_KEY` | Optional. Without it, support answers are built from recorded data only |
+| `SUPPORT_AI_API_KEY` | Optional, a Gemini key by default. Without it, support answers are built from recorded data only |
 | `LOCATION_TTL_SECONDS`, `OFFER_TTL_SECONDS` | 60 and 30, as the brief requires |
 
 `npm run db:seed` replaces the riders, restaurants and orders in your local database with fixed demo

@@ -4,12 +4,9 @@ import { NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { JWTPayload } from '../../shared/types';
 import { Order } from '../orders/order.model';
-import { askClaude } from './anthropic.provider';
+import { askModel } from './ai.provider';
 import { DelayReason } from './delay';
-import { createSupportTools, describeTools, SupportTool } from './support.tools';
-
-/** Answers a question using the tools. Add a provider by adding a function here. */
-type Provider = (question: string, tools: SupportTool[]) => Promise<string>;
+import { createSupportTools, describeTools } from './support.tools';
 
 // shortcut: counted per process and reset by a restart, use Redis when running several API processes
 const usage = { day: '', count: 0 };
@@ -19,11 +16,6 @@ function withinDailyLimit(): boolean {
   const day = new Date().toISOString().slice(0, 10);
   if (usage.day !== day) Object.assign(usage, { day, count: 0 });
   return usage.count++ < env.SUPPORT_AI_DAILY_LIMIT;
-}
-
-function getProvider(): Provider | null {
-  if (env.SUPPORT_AI_PROVIDER !== 'anthropic' || !env.ANTHROPIC_API_KEY) return null;
-  return withinDailyLimit() ? askClaude : null;
 }
 
 const STATUS_TEXT: Record<string, string> = {
@@ -59,11 +51,10 @@ export class SupportService {
       },
     }));
     
-    const provider = getProvider();
     let answer: string | null = null;
-    if (provider) {
+    if (env.SUPPORT_AI_API_KEY && withinDailyLimit()) {
       try {
-        const reply = await provider(question, recorded);
+        const reply = await askModel(question, recorded);
         // A reply that looked nothing up cannot be based on the order
         if (called.size > 0) answer = reply;
       } catch (error) {

@@ -17,7 +17,7 @@ transactions need a replica set.
 1. At https://dashboard.render.com choose **New > Blueprint** and connect this repository.
    Render reads `render.yaml`.
 2. Enter `MONGODB_URI` (the Atlas connection string), `PAYMENT_WEBHOOK_SECRET` (from the brief)
-   and, if you have one, `ANTHROPIC_API_KEY`. The rest is filled in for you.
+   and, if you have one, a Gemini key as `SUPPORT_AI_API_KEY`. The rest is filled in for you.
 3. Apply. The first deploy fails because Atlas does not accept Render's addresses yet.
 4. On the web service, open **Connect > Outbound** and copy the address ranges. Add each one in
    Atlas under **Network Access**, then choose **Manual Deploy** on Render.
