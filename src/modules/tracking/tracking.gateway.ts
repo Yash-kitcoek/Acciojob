@@ -2,9 +2,12 @@ import { Server as HttpServer } from 'http';
 import { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env';
-import { JWTPayload } from '../../shared/types';
+import { redis } from '../../config/redis';
+import { JWTPayload, OrderStatus } from '../../shared/types';
 import { Order } from '../orders/order.model';
 import { logger } from '../../shared/logger';
+
+const TRACKING_CHANNEL = 'tracking-events';
 
 export interface AuthenticatedSocket extends Socket {
   user?: JWTPayload;
@@ -12,6 +15,7 @@ export interface AuthenticatedSocket extends Socket {
 
 export class TrackingGateway {
   private io: Server | null = null;
+  private subscriber: typeof redis | null = null;
   
   initialize(httpServer: HttpServer): void {
     this.io = new Server(httpServer, {
@@ -55,6 +59,17 @@ export class TrackingGateway {
       });
     });
     
+    // Every API process forwards events to its own sockets, whichever process published them
+    this.subscriber = redis.duplicate();
+    this.subscriber.on('error', (error) => logger.error('Tracking subscriber error:', error));
+    this.subscriber.on('message', (_channel, message) => {
+      const { orderId, event, data } = JSON.parse(message);
+      this.io?.to(`order:${orderId}`).emit(event, data);
+    });
+    this.subscriber.subscribe(TRACKING_CHANNEL).catch((error) => {
+      logger.error('Failed to subscribe to tracking events:', error);
+    });
+    
     logger.info('✅ WebSocket tracking gateway initialized');
   }
   
@@ -91,28 +106,26 @@ export class TrackingGateway {
   }
   
   /**
-   * Broadcast rider location update to all clients tracking the order
+   * Publish through Redis because the worker, a separate process, has no sockets of its own.
+   * Never throws: a failed notification must not undo a committed change.
    */
-  broadcastLocationUpdate(orderId: string, data: any): void {
-    if (!this.io) return;
-    
-    const roomName = `order:${orderId}`;
-    this.io.to(roomName).emit('rider.location.updated', data);
-    
-    logger.debug('Location update broadcasted', { orderId, roomName });
+  private publish(orderId: string, event: string, data: object): void {
+    redis.publish(TRACKING_CHANNEL, JSON.stringify({ orderId, event, data })).catch((error) => {
+      logger.error('Failed to publish tracking event', { orderId, event, error: error.message });
+    });
   }
   
-  broadcastOrderUpdate(orderId: string, data: any): void {
-    if (!this.io) return;
-    
-    const roomName = `order:${orderId}`;
-    this.io.to(roomName).emit('order.status.updated', data);
-    
-    logger.debug('Order update broadcasted', { orderId, roomName });
+  broadcastLocationUpdate(orderId: string, data: object): void {
+    this.publish(orderId, 'rider.location.updated', data);
   }
   
-  getIO(): Server | null {
-    return this.io;
+  broadcastOrderUpdate(orderId: string, status: OrderStatus): void {
+    this.publish(orderId, 'order.status.updated', { orderId, status });
+  }
+  
+  async close(): Promise<void> {
+    await this.subscriber?.quit();
+    await this.io?.close();
   }
 }
 

@@ -31,9 +31,9 @@ async function startServer() {
     const shutdown = async () => {
       logger.info('Shutting down server...');
       
-      httpServer.close(() => {
-        logger.info('HTTP server closed');
-      });
+      // Closes the sockets and the HTTP server they are attached to
+      await trackingGateway.close();
+      logger.info('HTTP server closed');
       
       await disconnectDatabase();
       await disconnectRedis();

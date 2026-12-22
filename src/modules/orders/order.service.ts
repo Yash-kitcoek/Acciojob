@@ -3,6 +3,7 @@ import { Order, IOrder } from './order.model';
 import { OutboxEvent } from '../../events/outbox.model';
 import { Assignment } from '../dispatch/assignment.model';
 import { Rider } from '../riders/rider.model';
+import { trackingGateway } from '../tracking/tracking.gateway';
 import { AssignmentStatus, OrderStatus, EventType, GeoPoint, JWTPayload } from '../../shared/types';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
@@ -110,6 +111,7 @@ export class OrderService {
       
       await session.commitTransaction();
       logger.info('Order marked ready', { orderId: order._id });
+      trackingGateway.broadcastOrderUpdate(orderId, order.status);
       
       return order;
     } catch (error) {
@@ -164,6 +166,7 @@ export class OrderService {
     });
     
     logger.info('Order status updated', { orderId, status: order.status, actor: actor.userId });
+    trackingGateway.broadcastOrderUpdate(orderId, order.status);
     return order;
   }
   

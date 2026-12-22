@@ -5,6 +5,7 @@ import { Assignment } from './assignment.model';
 import { DispatchAttempt } from './dispatch-attempt.model';
 import { OrderStatus, AssignmentStatus } from '../../shared/types';
 import { riderService } from '../riders/rider.service';
+import { trackingGateway } from '../tracking/tracking.gateway';
 import { logger } from '../../shared/logger';
 import { env } from '../../config/env';
 
@@ -155,6 +156,7 @@ export class AssignmentService {
             riderId: candidate._id,
             reservedCapacity: order.capacityUnits,
           });
+          trackingGateway.broadcastOrderUpdate(orderId, OrderStatus.ASSIGNED);
           
           return {
             success: true,
