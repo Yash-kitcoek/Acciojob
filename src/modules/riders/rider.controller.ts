@@ -1,6 +1,7 @@
 import { Response, NextFunction } from 'express';
 import { riderService } from './rider.service';
 import { AuthRequest } from '../../middleware/auth';
+import { offerService } from '../dispatch/offer.service';
 
 export class RiderController {
   async updateAvailability(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -22,18 +23,31 @@ export class RiderController {
   
   async sendLocationPing(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const riderId = req.user!.userId;
-      const { latitude, longitude, recordedAt } = req.body;
-      
+      const { lat, lng, timestamp } = req.body;
       const receivedAt = new Date();
-      const deviceTimestamp = recordedAt ? new Date(recordedAt) : receivedAt;
+      const recordedAt = timestamp ? new Date(timestamp) : receivedAt;
       
-      await riderService.updateLocation(riderId, longitude, latitude, deviceTimestamp);
-      
-      res.json({
-        accepted: true,
-        receivedAt,
-      });
+      // accepted is false when a newer ping was already stored
+      const accepted = await riderService.updateLocation(req.params.id, lng, lat, recordedAt);
+      res.json({ accepted, received_at: receivedAt });
+    } catch (error) {
+      next(error);
+    }
+  }
+  
+  async getOffers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const offers = await offerService.getOpenOffers(req.params.id);
+      res.json({ offers: offers.map((o) => ({ offer_id: o.id, order_id: o.orderId })) });
+    } catch (error) {
+      next(error);
+    }
+  }
+  
+  async acceptOffer(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const offer = await offerService.acceptOffer(req.params.offerId, req.params.id);
+      res.json({ offer_id: offer.id, order_id: offer.orderId, status: offer.status });
     } catch (error) {
       next(error);
     }

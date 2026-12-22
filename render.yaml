@@ -21,7 +21,7 @@ services:
       - key: PAYMENT_WEBHOOK_SECRET
         sync: false # Entered in the dashboard
       - key: RATE_LIMIT_MAX_REQUESTS
-        value: "300"
+        value: "1200"
       - key: JWT_SECRET
         generateValue: true
       - key: MONGODB_URI

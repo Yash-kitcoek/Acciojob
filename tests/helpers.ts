@@ -1,6 +1,7 @@
 import { createHmac } from 'crypto';
 import mongoose from 'mongoose';
 import { env } from '../src/config/env';
+import { offerService } from '../src/modules/dispatch/offer.service';
 import { signToken } from '../src/middleware/auth';
 import { Order } from '../src/modules/orders/order.model';
 import { Rider } from '../src/modules/riders/rider.model';
@@ -46,6 +47,12 @@ export function createOrder(overrides: Record<string, unknown> = {}) {
     status: OrderStatus.READY,
     ...overrides,
   });
+}
+
+/** Dispatches the order and has the rider who was offered it accept. */
+export async function dispatchAndAccept(orderId: string) {
+  const { offer } = await offerService.dispatchOrder(orderId);
+  return offerService.acceptOffer(offer!.id, offer!.riderId);
 }
 
 export async function waitFor(check: () => Promise<boolean>, timeoutMs = 5000) {

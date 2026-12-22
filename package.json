@@ -18,7 +18,7 @@
     "test:concurrency": "vitest run tests/concurrency",
     "lint": "eslint src --ext .ts || echo 'Lint check skipped'",
     "format": "prettier --write \"src/**/*.ts\" || echo 'Format skipped'",
-    "test:load": "tsx scripts/load-test.ts",
+    "simulate": "tsx scripts/simulate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:indexes": "tsx scripts/create-indexes.ts",
     "generate-tokens": "tsx scripts/generate-test-tokens.ts"

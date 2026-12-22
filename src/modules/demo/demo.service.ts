@@ -6,7 +6,8 @@ import { signToken } from '../../middleware/auth';
 import { AppError } from '../../shared/errors';
 import { OrderStatus } from '../../shared/types';
 import { Assignment } from '../dispatch/assignment.model';
-import { assignmentService } from '../dispatch/assignment.service';
+import { offerService } from '../dispatch/offer.service';
+import { Offer } from '../dispatch/offer.model';
 import { DispatchAttempt } from '../dispatch/dispatch-attempt.model';
 import { Order } from '../orders/order.model';
 import { Rider } from '../riders/rider.model';
@@ -51,6 +52,7 @@ async function clear(prefix: string): Promise<void> {
     Rider.deleteMany({ phoneNumber: owned }),
     Assignment.deleteMany({ orderId: { $in: orderIds } }),
     DispatchAttempt.deleteMany({ orderId: { $in: orderIds } }),
+    Offer.deleteMany({ orderId: { $in: orderIds } }),
     OutboxEvent.deleteMany({ aggregateId: { $in: orderIds } }),
   ]);
 }
@@ -147,7 +149,7 @@ export class DemoService {
       const [solo, soloOrder] = await Promise.all([rider(sites[0], 10), order(sites[0], 1)]);
       const attempts = 100;
       await Promise.all(
-        Array.from({ length: attempts }, () => assignmentService.dispatchOrder(soloOrder.id))
+        Array.from({ length: attempts }, () => offerService.dispatchOrder(soloOrder.id))
       );
       
       const [shared, first, second] = await Promise.all([
@@ -155,19 +157,19 @@ export class DemoService {
         order(sites[1], 2),
         order(sites[1], 2),
       ]);
-      await Promise.all([first, second].map((o) => assignmentService.dispatchOrder(o.id)));
+      await Promise.all([first, second].map((o) => offerService.dispatchOrder(o.id)));
       
       return {
         sameOrder: {
           attempts,
-          assignments: await Assignment.countDocuments({ orderId: soloOrder.id }),
+          offers: await Offer.countDocuments({ orderId: soloOrder.id }),
           capacityBefore: 10,
           capacityAfter: await left(solo.id),
         },
         lastSlot: {
           orders: 2,
           unitsEach: 2,
-          assignments: await Assignment.countDocuments({ orderId: { $in: [first.id, second.id] } }),
+          offers: await Offer.countDocuments({ orderId: { $in: [first.id, second.id] } }),
           capacityBefore: 3,
           capacityAfter: await left(shared.id),
         },

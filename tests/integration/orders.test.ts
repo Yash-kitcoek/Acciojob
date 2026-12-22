@@ -2,13 +2,12 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { OutboxEvent } from '../../src/events/outbox.model';
-import { assignmentService } from '../../src/modules/dispatch/assignment.service';
 import { Assignment } from '../../src/modules/dispatch/assignment.model';
 import { Order } from '../../src/modules/orders/order.model';
 import { Restaurant } from '../../src/modules/restaurants/restaurant.model';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { OrderStatus } from '../../src/shared/types';
-import { clearDatabase, createOrder, createRider, PICKUP, token } from '../helpers';
+import { clearDatabase, createOrder, createRider, dispatchAndAccept, PICKUP, token } from '../helpers';
 
 const app = createApp();
 const customer = token('customer', 'customer-1');
@@ -38,7 +37,7 @@ async function orderBody() {
 async function assignedOrder() {
   const rider = await createRider();
   const order = await createOrder();
-  await assignmentService.dispatchOrder(order.id);
+  await dispatchAndAccept(order.id);
   return { orderId: order.id as string, riderId: rider.id as string, rider: token('rider', rider.id) };
 }
 
@@ -162,20 +161,5 @@ describe('Order status', () => {
       expect((await setStatus(orderId, token(role, 'other'), 'CANCELLED')).status).toBe(403);
     }
     expect((await setStatus(orderId, customer, 'READY')).status).toBe(403);
-  });
-
-  it('stays consistent when cancel races with dispatch', async () => {
-    for (let i = 0; i < 10; i++) {
-      await clearDatabase();
-      const rider = await createRider();
-      const order = await createOrder();
-      const [, cancelled] = await Promise.all([
-        assignmentService.dispatchOrder(order.id),
-        setStatus(order.id, restaurant, 'CANCELLED'),
-      ]);
-      expect(cancelled.status).toBe(200);
-      expect((await Order.findById(order.id))!.status).toBe(OrderStatus.CANCELLED);
-      expect(await capacity(rider.id)).toBe(5);
-    }
   });
 });

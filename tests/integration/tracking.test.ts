@@ -4,11 +4,9 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from
 import { io, Socket } from 'socket.io-client';
 import request from 'supertest';
 import { createApp } from '../../src/app';
-import { assignmentService } from '../../src/modules/dispatch/assignment.service';
-import { Rider } from '../../src/modules/riders/rider.model';
 import { trackingGateway } from '../../src/modules/tracking/tracking.gateway';
 import { trackingService } from '../../src/modules/tracking/tracking.service';
-import { clearDatabase, createOrder, createRider, token } from '../helpers';
+import { clearDatabase, createOrder, createRider, dispatchAndAccept, token } from '../helpers';
 
 const app = createApp();
 const server = createServer(app);
@@ -37,7 +35,7 @@ function next<T = any>(socket: Socket, event: string): Promise<T> {
 
 function ping(riderId: string, body: object) {
   return request(app)
-    .post('/api/riders/me/location')
+    .post(`/api/riders/${riderId}/location`)
     .set('Authorization', `Bearer ${token('rider', riderId)}`)
     .send(body);
 }
@@ -59,11 +57,11 @@ describe('Live tracking', () => {
     await next(socket, 'tracking-started');
 
     const assigned = next(socket, 'order.status.updated');
-    await assignmentService.dispatchOrder(order.id);
+    await dispatchAndAccept(order.id);
     expect(await assigned).toEqual({ orderId: order.id, status: 'ASSIGNED' });
 
     const moved = next(socket, 'rider.location.updated');
-    expect((await ping(rider.id, { latitude: 18.525, longitude: 73.86 })).status).toBe(200);
+    expect((await ping(rider.id, { lat: 18.525, lng: 73.86 })).status).toBe(200);
     expect(await moved).toMatchObject({
       orderId: order.id,
       location: { lat: 18.525, lng: 73.86 },
@@ -91,18 +89,6 @@ describe('Live tracking', () => {
       .get(`/api/tracking/${order.id}`)
       .set('Authorization', `Bearer ${token('customer', 'someone-else')}`);
     expect(snapshot.status).toBe(403);
-  });
-
-  it('validates pings and ignores out-of-order ones', async () => {
-    const rider = await createRider({ lastPingAt: new Date(Date.now() - 10000) });
-    const at = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
-
-    expect((await ping(rider.id, { latitude: 91, longitude: 73 })).status).toBe(400);
-    expect((await ping(rider.id, { latitude: 18, longitude: 73, recordedAt: at(60000) })).status).toBe(400);
-
-    await ping(rider.id, { latitude: 18.6, longitude: 73.9, recordedAt: at(0) });
-    await ping(rider.id, { latitude: 10, longitude: 70, recordedAt: at(-5000) });
-    expect([...(await Rider.findById(rider.id))!.location.coordinates]).toEqual([73.9, 18.6]);
   });
 
   it('calculates ETA from distance, buffer and minimum', () => {

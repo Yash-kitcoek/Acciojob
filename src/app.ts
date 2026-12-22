@@ -41,11 +41,12 @@ export function createApp(): Application {
     })
   );
   
+  // Before express.json, because the signature covers the raw body, and before the rate
+  // limiter, because every payment arrives from the provider's few addresses
+  app.use('/api/payments', paymentRoutes);
+  
   // Rate limiting
   app.use('/api', apiLimiter);
-  
-  // Before express.json: the webhook signature covers the raw body
-  app.use('/api/payments', paymentRoutes);
   
   // Body parsing
   app.use(express.json({ limit: '1mb' }));

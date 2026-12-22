@@ -11,7 +11,16 @@ export enum OrderStatus {
 export enum DispatchStatus {
   NOT_QUEUED = 'NOT_QUEUED',
   QUEUED = 'QUEUED',
+  OFFER_PENDING = 'OFFER_PENDING',
+  NO_RIDER_AVAILABLE = 'NO_RIDER_AVAILABLE',
   ASSIGNED = 'ASSIGNED',
+}
+
+export enum OfferStatus {
+  PENDING = 'PENDING',
+  ACCEPTED = 'ACCEPTED',
+  EXPIRED = 'EXPIRED',
+  CANCELLED = 'CANCELLED',
 }
 
 export enum PaymentStatus {
@@ -36,8 +45,7 @@ export enum OutboxEventStatus {
 
 export enum EventType {
   ORDER_READY = 'ORDER_READY',
-  ORDER_ASSIGNED = 'ORDER_ASSIGNED',
-  RIDER_LOCATION_UPDATED = 'RIDER_LOCATION_UPDATED',
+  OFFER_EXPIRED = 'OFFER_EXPIRED',
 }
 
 export interface GeoPoint {

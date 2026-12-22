@@ -19,6 +19,7 @@ export interface IOrder extends Document {
   status: OrderStatus;
   dispatchStatus: DispatchStatus;
   assignedRiderId?: string;
+  readyAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -49,6 +50,7 @@ const orderSchema = new Schema<IOrder>(
       default: DispatchStatus.NOT_QUEUED,
     },
     assignedRiderId: { type: String },
+    readyAt: { type: Date },
   },
   {
     timestamps: true,

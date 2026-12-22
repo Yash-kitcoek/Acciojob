@@ -31,56 +31,28 @@ export class RiderService {
     return rider;
   }
   
-  async updateLocation(
-    riderId: string,
-    longitude: number,
-    latitude: number,
-    deviceTimestamp: Date
-  ): Promise<IRider> {
-    const rider = await Rider.findById(riderId);
-    
-    if (!rider) {
-      throw new NotFoundError('Rider');
-    }
-    
-    const now = new Date();
-    const maxClockSkew = env.LOCATION_MAX_CLOCK_SKEW_SECONDS * 1000;
-    
+  /** Saves the ping unless a newer one is already stored. Returns whether it was saved. */
+  async updateLocation(riderId: string, lng: number, lat: number, recordedAt: Date): Promise<boolean> {
     // Reject future timestamps beyond allowed clock skew
-    if (deviceTimestamp.getTime() > now.getTime() + maxClockSkew) {
+    if (recordedAt.getTime() > Date.now() + env.LOCATION_MAX_CLOCK_SKEW_SECONDS * 1000) {
       throw new ValidationError('Location timestamp is too far in the future');
     }
     
-    // Prevent out-of-order updates
-    if (deviceTimestamp < rider.lastPingAt) {
-      logger.warn('Stale location ping rejected', {
-        riderId,
-        deviceTimestamp,
-        storedTimestamp: rider.lastPingAt,
-      });
-      return rider; // Silent ignore, don't update
-    }
-    
-    // Conditional, so a newer ping saved since the read above is never overwritten
-    const updated = await Rider.findOneAndUpdate(
-      { _id: riderId, lastPingAt: { $lte: deviceTimestamp } },
-      {
-        location: { type: 'Point', coordinates: [longitude, latitude] },
-        lastPingAt: deviceTimestamp,
-      },
+    const rider = await Rider.findOneAndUpdate(
+      { _id: riderId, lastPingAt: { $lte: recordedAt } },
+      { location: { type: 'Point', coordinates: [lng, lat] }, lastPingAt: recordedAt },
       { new: true }
     );
-    if (!updated) return rider;
     
-    logger.debug('Rider location updated', {
-      riderId,
-      location: updated.location,
-      lastPingAt: updated.lastPingAt,
-    });
+    if (!rider) {
+      if (!(await Rider.exists({ _id: riderId }))) {
+        throw new NotFoundError('Rider');
+      }
+      return false;
+    }
     
-    await this.notifyTrackedOrders(updated);
-    
-    return updated;
+    await this.notifyTrackedOrders(rider);
+    return true;
   }
   
   private async notifyTrackedOrders(rider: IRider): Promise<void> {
@@ -109,33 +81,25 @@ export class RiderService {
     }
   }
   
+  /** Online, heard from recently, with room, and not excluded; nearest first. */
   async findNearbyEligibleRiders(
-    pickupLng: number,
-    pickupLat: number,
+    [lng, lat]: [number, number],
     requiredCapacity: number,
     radiusMeters: number,
-    maxCandidates: number
+    excludedRiderIds: string[]
   ): Promise<IRider[]> {
-    const freshnessCutoff = new Date(Date.now() - env.LOCATION_TTL_SECONDS * 1000);
-    
-    const riders = await Rider.find({
+    return Rider.find({
+      _id: { $nin: excludedRiderIds },
       location: {
         $near: {
-          $geometry: {
-            type: 'Point',
-            coordinates: [pickupLng, pickupLat],
-          },
+          $geometry: { type: 'Point', coordinates: [lng, lat] },
           $maxDistance: radiusMeters,
         },
       },
       isOnline: true,
-      lastPingAt: { $gte: freshnessCutoff },
+      lastPingAt: { $gte: new Date(Date.now() - env.LOCATION_TTL_SECONDS * 1000) },
       availableCapacityUnits: { $gte: requiredCapacity },
-    })
-      .limit(maxCandidates)
-      .exec();
-    
-    return riders;
+    }).limit(env.DISPATCH_MAX_CANDIDATES);
   }
 }
 

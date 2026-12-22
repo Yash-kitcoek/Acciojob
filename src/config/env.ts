@@ -19,6 +19,8 @@ const envSchema = z.object({
   DISPATCH_INITIAL_RADIUS_METERS: z.string().transform(Number).default('3000'),
   DISPATCH_MAX_RADIUS_METERS: z.string().transform(Number).default('10000'),
   DISPATCH_MAX_CANDIDATES: z.string().transform(Number).default('30'),
+  DISPATCH_GIVE_UP_MINUTES: z.string().transform(Number).default('60'),
+  OFFER_TTL_SECONDS: z.string().transform(Number).default('30'),
   DISPATCH_RETRY_ATTEMPTS: z.string().transform(Number).default('5'),
   DISPATCH_RETRY_BACKOFF_MS: z.string().transform(Number).default('1000'),
   ETA_ASSUMED_SPEED_KMPH: z.string().transform(Number).default('20'),
@@ -30,7 +32,7 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.string().transform(Number).default('60000'),
   ENABLE_EVAL_ACTORS: z.enum(['true', 'false']).default('false'),
   DEMO_MODE: z.enum(['true', 'false']).default('false'),
-  RATE_LIMIT_MAX_REQUESTS: z.string().transform(Number).default('300'),
+  RATE_LIMIT_MAX_REQUESTS: z.string().transform(Number).default('1200'),
 });
 
 export type Env = z.infer<typeof envSchema>;

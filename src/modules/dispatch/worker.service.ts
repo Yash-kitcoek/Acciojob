@@ -1,7 +1,7 @@
 import { Worker, Job, DelayedError } from 'bullmq';
 import { redis } from '../../config/redis';
 import { env } from '../../config/env';
-import { assignmentService } from './assignment.service';
+import { offerService } from './offer.service';
 import { DispatchJobData } from './queue';
 import { logger } from '../../shared/logger';
 
@@ -28,7 +28,7 @@ export class DispatchWorkerService {
           attemptNumber: job.attemptsStarted,
         });
         
-        const result = await assignmentService.dispatchOrder(orderId, job.attemptsStarted);
+        const result = await offerService.dispatchOrder(orderId, job.attemptsStarted);
         
         if (result.retry) {
           // Re-delay instead of throwing: a ready order must keep waiting for a rider
@@ -42,13 +42,11 @@ export class DispatchWorkerService {
           throw new DelayedError();
         }
         
-        return result;
+        return result.reason;
       },
       {
         connection: redis,
         concurrency: env.WORKER_CONCURRENCY,
-        removeOnComplete: { count: 100 },
-        removeOnFail: { count: 500 },
       }
     );
     

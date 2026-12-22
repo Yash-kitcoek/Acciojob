@@ -15,6 +15,8 @@ export default defineConfig({
       JWT_SECRET: 'test-only-secret-that-is-at-least-32-chars',
       JWT_ISSUER: 'tomato-live',
       JWT_AUDIENCE: 'tomato-live-clients',
+      LOCATION_TTL_SECONDS: '60',
+      OFFER_TTL_SECONDS: '30',
       DISPATCH_RETRY_BACKOFF_MS: '50',
       RATE_LIMIT_MAX_REQUESTS: '1000',
       PAYMENT_WEBHOOK_SECRET: 'test-only-webhook-secret',

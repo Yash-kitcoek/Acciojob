@@ -7,6 +7,9 @@ export interface DispatchJobData {
   eventId: string;
 }
 
+/** One job per order at a time: adding it again while it waits or runs does nothing. */
+export const dispatchJobId = (orderId: string) => `dispatch-${orderId}`;
+
 export const dispatchQueue = new Queue<DispatchJobData>('dispatch', {
   connection: redis,
   defaultJobOptions: {
@@ -15,13 +18,8 @@ export const dispatchQueue = new Queue<DispatchJobData>('dispatch', {
       type: 'exponential',
       delay: env.DISPATCH_RETRY_BACKOFF_MS,
     },
-    removeOnComplete: {
-      count: 1000,
-      age: 24 * 3600, // 24 hours
-    },
-    removeOnFail: {
-      count: 5000,
-      age: 7 * 24 * 3600, // 7 days
-    },
+    // Finished jobs must go, or their id would block the next dispatch of the same order
+    removeOnComplete: true,
+    removeOnFail: true,
   },
 });

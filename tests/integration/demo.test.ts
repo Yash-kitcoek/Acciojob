@@ -32,8 +32,8 @@ describe('Demo mode', () => {
     const race = await request(app)
       .post('/api/demo/race')
       .set('Authorization', `Bearer ${first.body.customerToken}`);
-    expect(race.body.sameOrder).toMatchObject({ assignments: 1, capacityAfter: 9 });
-    expect(race.body.lastSlot).toMatchObject({ assignments: 1, capacityAfter: 1 });
+    expect(race.body.sameOrder).toMatchObject({ offers: 1, capacityAfter: 9 });
+    expect(race.body.lastSlot).toMatchObject({ offers: 1, capacityAfter: 1 });
     expect(await Rider.countDocuments()).toBe(riders);
   });
 

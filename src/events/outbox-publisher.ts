@@ -1,7 +1,9 @@
 import { OutboxEvent } from './outbox.model';
-import { dispatchQueue } from '../modules/dispatch/queue';
+import { dispatchJobId, dispatchQueue } from '../modules/dispatch/queue';
+import { offerService } from '../modules/dispatch/offer.service';
+import { env } from '../config/env';
 import { Order } from '../modules/orders/order.model';
-import { OrderStatus, OutboxEventStatus, EventType } from '../shared/types';
+import { DispatchStatus, OrderStatus, OutboxEventStatus } from '../shared/types';
 import { logger } from '../shared/logger';
 import { connectDatabase, disconnectDatabase } from '../config/database';
 import { disconnectRedis } from '../config/redis';
@@ -47,6 +49,9 @@ export class OutboxPublisher {
     if (!this.running) return;
     
     try {
+      // Before publishing, so the next rider is found in this same round
+      await offerService.expireOverdueOffers();
+      
       const pendingEvents = await OutboxEvent.find({
         status: OutboxEventStatus.PENDING,
       })
@@ -79,6 +84,8 @@ export class OutboxPublisher {
     const waiting = await Order.find({
       status: OrderStatus.READY,
       assignedRiderId: null,
+      dispatchStatus: { $ne: DispatchStatus.OFFER_PENDING },
+      readyAt: { $gt: new Date(Date.now() - env.DISPATCH_GIVE_UP_MINUTES * 60000) },
       updatedAt: { $lt: new Date(Date.now() - olderThanMs) },
     })
       .select('_id')
@@ -88,36 +95,25 @@ export class OutboxPublisher {
       waiting.map((order) => ({
         name: 'dispatch-order',
         data: { orderId: order.id, eventId: 'recovery' },
-        opts: { jobId: `dispatch-${order.id}` },
+        opts: { jobId: dispatchJobId(order.id) },
       }))
     );
   }
   
   private async publishEvent(event: any): Promise<void> {
     try {
-      if (event.eventType === EventType.ORDER_READY) {
-        // Use stable jobId to prevent duplicate queue entries
-        const jobId = `dispatch-${event.aggregateId}`;
-        
-        await dispatchQueue.add(
-          'dispatch-order',
-          {
-            orderId: event.payload.orderId,
-            eventId: event._id.toString(),
-          },
-          { jobId }
-        );
-        
-        // Mark as published
-        event.status = OutboxEventStatus.PUBLISHED;
-        event.publishedAt = new Date();
-        await event.save();
-        
-        logger.debug('Outbox event published', {
-          eventId: event._id,
-          orderId: event.aggregateId,
-        });
-      }
+      // Every event type means the same thing: this order needs a rider
+      await dispatchQueue.add(
+        'dispatch-order',
+        { orderId: event.aggregateId, eventId: event.id },
+        { jobId: dispatchJobId(event.aggregateId) }
+      );
+      
+      event.status = OutboxEventStatus.PUBLISHED;
+      event.publishedAt = new Date();
+      await event.save();
+      
+      logger.debug('Outbox event published', { eventId: event._id, orderId: event.aggregateId });
     } catch (error: any) {
       logger.error('Failed to publish outbox event', {
         eventId: event._id,

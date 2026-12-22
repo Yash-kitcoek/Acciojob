@@ -4,6 +4,7 @@ import { Order, IOrder, IOrderItem } from './order.model';
 import { IdempotencyRecord } from './idempotency.model';
 import { OutboxEvent } from '../../events/outbox.model';
 import { Assignment } from '../dispatch/assignment.model';
+import { offerService } from '../dispatch/offer.service';
 import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
 import { trackingGateway } from '../tracking/tracking.gateway';
@@ -12,6 +13,7 @@ import {
   DispatchStatus,
   EventType,
   JWTPayload,
+  OfferStatus,
   OrderStatus,
 } from '../../shared/types';
 import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors';
@@ -167,10 +169,15 @@ export class OrderService {
       order.status = to;
       if (to === OrderStatus.READY) {
         order.dispatchStatus = DispatchStatus.QUEUED;
+        order.readyAt = new Date();
         await OutboxEvent.create(
           [{ aggregateId: orderId, eventType: EventType.ORDER_READY, payload: { orderId } }],
           { session }
         );
+      }
+      if (to === OrderStatus.CANCELLED) {
+        await offerService.closePendingOffer({ orderId }, OfferStatus.CANCELLED, session);
+        order.dispatchStatus = DispatchStatus.NOT_QUEUED;
       }
       await order.save({ session });
       await this.updateAssignment(orderId, to, session);
