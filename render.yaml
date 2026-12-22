@@ -8,7 +8,8 @@ services:
     region: singapore
     buildCommand: npm ci --include=dev && npm run build
     startCommand: node dist/all.js
-    healthCheckPath: /health/live
+    # No healthCheckPath: under heavy load Render restarted the service for answering slowly,
+    # which dropped every request. dist/all.js already exits when one of the processes dies.
     envVars:
       - key: NODE_VERSION
         value: 22
