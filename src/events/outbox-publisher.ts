@@ -111,7 +111,7 @@ export class OutboxPublisher {
 if (require.main === module) {
   const publisher = new OutboxPublisher();
   
-  async function main() {
+  const main = async () => {
     try {
       await connectDatabase();
       await publisher.start();
@@ -121,15 +121,15 @@ if (require.main === module) {
       logger.error('Failed to start outbox publisher:', error);
       process.exit(1);
     }
-  }
+  };
   
-  async function shutdown() {
+  const shutdown = async () => {
     logger.info('Shutting down outbox publisher...');
     await publisher.stop();
     await disconnectDatabase();
     await disconnectRedis();
     process.exit(0);
-  }
+  };
   
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

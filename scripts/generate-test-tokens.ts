@@ -7,15 +7,18 @@
 
 import jwt from 'jsonwebtoken';
 import { env } from '../src/config/env';
+import { JWTPayload } from '../src/shared/types';
 
 interface TokenPayload {
   userId: string;
-  role: 'CUSTOMER' | 'RIDER' | 'ADMIN';
+  role: JWTPayload['role'];
 }
 
 function generateToken(payload: TokenPayload): string {
   return jwt.sign(payload, env.JWT_SECRET, {
-    expiresIn: env.JWT_EXPIRES_IN,
+    expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+    issuer: env.JWT_ISSUER,
+    audience: env.JWT_AUDIENCE,
   });
 }
 
@@ -27,8 +30,8 @@ async function main() {
 
   // Test Customer Token
   const customerToken = generateToken({
-    userId: '676123abc456def789999999',
-    role: 'CUSTOMER',
+    userId: 'customer-demo-123', // owns the seeded order
+    role: 'customer',
   });
 
   console.log('👤 CUSTOMER TOKEN (Use for order creation, tracking):');
@@ -39,8 +42,8 @@ async function main() {
 
   // Test Rider Token
   const riderToken = generateToken({
-    userId: '676123abc456def789888888',
-    role: 'RIDER',
+    userId: '673d4f8e1234567890abcd01', // first seeded rider
+    role: 'rider',
   });
 
   console.log('🏍️  RIDER TOKEN (Use for location updates, assignments):');
@@ -52,7 +55,7 @@ async function main() {
   // Test Admin Token
   const adminToken = generateToken({
     userId: '676123abc456def789777777',
-    role: 'ADMIN',
+    role: 'admin',
   });
 
   console.log('👨‍💼 ADMIN TOKEN (Use for all operations):');
