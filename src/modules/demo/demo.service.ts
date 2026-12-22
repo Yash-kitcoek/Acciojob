@@ -3,13 +3,15 @@ import { env } from '../../config/env';
 import { redis } from '../../config/redis';
 import { OutboxEvent } from '../../events/outbox.model';
 import { signToken } from '../../middleware/auth';
-import { AppError } from '../../shared/errors';
+import { AppError, NotFoundError } from '../../shared/errors';
 import { OrderStatus } from '../../shared/types';
 import { Assignment } from '../dispatch/assignment.model';
 import { offerService } from '../dispatch/offer.service';
 import { Offer } from '../dispatch/offer.model';
 import { DispatchAttempt } from '../dispatch/dispatch-attempt.model';
 import { Order } from '../orders/order.model';
+import { signPayment } from '../payments/payment.service';
+import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
 
 // Each visitor gets a city of their own, so one visitor's riders never take another's order.
@@ -30,11 +32,11 @@ const CITIES: { name: string; center: [number, number] }[] = [
 
 // Nearest first. The first three are deliberately not eligible.
 const RIDERS = [
-  { name: 'Asha', offset: [0.0022, 0.0012], isOnline: false, stale: false, available: 5 },
-  { name: 'Bilal', offset: [-0.0035, 0.0022], isOnline: true, stale: true, available: 5 },
-  { name: 'Chitra', offset: [0.0032, -0.0045], isOnline: true, stale: false, available: 1 },
-  { name: 'Dev', offset: [-0.0068, -0.005], isOnline: true, stale: false, available: 5 },
-  { name: 'Esha', offset: [0.0115, 0.0085], isOnline: true, stale: false, available: 5 },
+  { name: 'Asha', offset: [0.0022, 0.0012], isOnline: false, stale: false, available: 2 },
+  { name: 'Bilal', offset: [-0.0035, 0.0022], isOnline: true, stale: true, available: 2 },
+  { name: 'Chitra', offset: [0.0032, -0.0045], isOnline: true, stale: false, available: 0 },
+  { name: 'Dev', offset: [-0.0068, -0.005], isOnline: true, stale: false, available: 2 },
+  { name: 'Esha', offset: [0.0115, 0.0085], isOnline: true, stale: false, available: 2 },
 ];
 
 const CLAIM_SECONDS = 30;
@@ -50,6 +52,7 @@ async function clear(prefix: string): Promise<void> {
   await Promise.all([
     Order.deleteMany({ customerId: owned }),
     Rider.deleteMany({ phoneNumber: owned }),
+    Restaurant.deleteMany({ name: owned }),
     Assignment.deleteMany({ orderId: { $in: orderIds } }),
     DispatchAttempt.deleteMany({ orderId: { $in: orderIds } }),
     Offer.deleteMany({ orderId: { $in: orderIds } }),
@@ -65,6 +68,7 @@ export class DemoService {
     const prefix = `demo-${cityIndex}-`;
     await clear(prefix);
     
+    const restaurant = await Restaurant.create({ name: `${prefix}restaurant`, location: geo(center) });
     const riders = await Rider.create(
       RIDERS.map((rider) => ({
         name: rider.name,
@@ -73,7 +77,7 @@ export class DemoService {
         isOnline: rider.isOnline,
         location: geo(offsetBy(center, rider.offset)),
         lastPingAt: new Date(Date.now() - (rider.stale ? 10 * 60 * 1000 : 0)),
-        totalCapacityUnits: 5,
+        totalCapacityUnits: 2,
         availableCapacityUnits: rider.available,
       }))
     );
@@ -84,7 +88,8 @@ export class DemoService {
       destination: offsetBy(center, [0.014, -0.011]),
       locationTtlSeconds: env.LOCATION_TTL_SECONDS,
       customerToken: signToken('customer', `${prefix}${randomUUID()}`),
-      restaurantToken: signToken('restaurant', `${prefix}restaurant`),
+      restaurantToken: signToken('restaurant', restaurant.id),
+      restaurantId: restaurant.id,
       riders: riders.map((rider, i) => ({
         riderId: rider.id,
         name: rider.name,
@@ -114,6 +119,20 @@ export class DemoService {
     throw new AppError('All demo cities are in use, try again in a minute', 503, 'DEMO_BUSY');
   }
   
+  /** Plays the payment provider: signs a payment for the visitor's own order. */
+  async createPayment(customerId: string, orderId: string) {
+    const order = await Order.findOne({ _id: orderId, customerId });
+    if (!order) {
+      throw new NotFoundError('Order');
+    }
+    const body = JSON.stringify({
+      id: `demo-${randomUUID()}`,
+      type: 'payment.succeeded',
+      data: { order_id: order.id, amount: order.total },
+    });
+    return { body, signature: signPayment(body) };
+  }
+  
   /** Runs the real dispatch code under contention and reports what ended up in the database. */
   async runRace(customerId: string) {
     const cityIndex = Number(customerId.split('-')[1]);
@@ -132,30 +151,29 @@ export class DemoService {
         totalCapacityUnits: units,
         availableCapacityUnits: units,
       });
-    const order = (site: Point, capacityUnits: number) =>
+    const order = (site: Point) =>
       Order.create({
         customerId: owner,
         restaurantId: owner,
         total: 100,
         restaurantLocation: geo(site),
         deliveryLocation: geo(site),
-        capacityUnits,
         status: OrderStatus.READY,
       });
     const left = async (id: string) => (await Rider.findById(id))!.availableCapacityUnits;
     
     try {
       const startedAt = Date.now();
-      const [solo, soloOrder] = await Promise.all([rider(sites[0], 10), order(sites[0], 1)]);
+      const [solo, soloOrder] = await Promise.all([rider(sites[0], 10), order(sites[0])]);
       const attempts = 100;
       await Promise.all(
         Array.from({ length: attempts }, () => offerService.dispatchOrder(soloOrder.id))
       );
       
       const [shared, first, second] = await Promise.all([
-        rider(sites[1], 3),
-        order(sites[1], 2),
-        order(sites[1], 2),
+        rider(sites[1], 1),
+        order(sites[1]),
+        order(sites[1]),
       ]);
       await Promise.all([first, second].map((o) => offerService.dispatchOrder(o.id)));
       
@@ -168,9 +186,8 @@ export class DemoService {
         },
         lastSlot: {
           orders: 2,
-          unitsEach: 2,
           offers: await Offer.countDocuments({ orderId: { $in: [first.id, second.id] } }),
-          capacityBefore: 3,
+          capacityBefore: 1,
           capacityAfter: await left(shared.id),
         },
         durationMs: Date.now() - startedAt,

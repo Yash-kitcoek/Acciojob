@@ -1,6 +1,9 @@
-import { Router } from 'express';
+import { NextFunction, Response, Router } from 'express';
+import { z } from 'zod';
 import { authenticate, AuthRequest } from '../../middleware/auth';
+import { validate } from '../../middleware/validate';
 import { ForbiddenError } from '../../shared/errors';
+import { objectId } from '../orders/order.validation';
 import { demoService } from './demo.service';
 
 const router = Router();
@@ -13,11 +16,28 @@ router.post('/session', async (_req, res, next) => {
   }
 });
 
-router.post('/race', authenticate, async (req: AuthRequest, res, next) => {
-  try {
-    if (req.user!.role !== 'customer' || !/^demo-\d+-/.test(req.user!.userId)) {
-      throw new ForbiddenError('Only demo customers can run this');
+function requireDemoCustomer(req: AuthRequest, _res: Response, next: NextFunction): void {
+  const { role, userId } = req.user!;
+  const allowed = role === 'customer' && /^demo-\d+-/.test(userId);
+  next(allowed ? undefined : new ForbiddenError('Only demo customers can do this'));
+}
+
+router.post(
+  '/payment',
+  authenticate,
+  requireDemoCustomer,
+  validate(z.object({ body: z.object({ order_id: objectId }) })),
+  async (req: AuthRequest, res, next) => {
+    try {
+      res.json(await demoService.createPayment(req.user!.userId, req.body.order_id));
+    } catch (error) {
+      next(error);
     }
+  }
+);
+
+router.post('/race', authenticate, requireDemoCustomer, async (req: AuthRequest, res, next) => {
+  try {
     res.json(await demoService.runRace(req.user!.userId));
   } catch (error) {
     next(error);

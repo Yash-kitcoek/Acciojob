@@ -33,8 +33,27 @@ describe('Demo mode', () => {
       .post('/api/demo/race')
       .set('Authorization', `Bearer ${first.body.customerToken}`);
     expect(race.body.sameOrder).toMatchObject({ offers: 1, capacityAfter: 9 });
-    expect(race.body.lastSlot).toMatchObject({ offers: 1, capacityAfter: 1 });
+    expect(race.body.lastSlot).toMatchObject({ offers: 1, capacityAfter: 0 });
     expect(await Rider.countDocuments()).toBe(riders);
+  });
+
+  it('signs payments the real webhook accepts, only for the visitor\'s own order', async () => {
+    const { body: session } = await request(app).post('/api/demo/session');
+    const post = (path: string, body: object) =>
+      request(app).post(path).set('Authorization', `Bearer ${session.customerToken}`).send(body);
+    const order = await post('/api/orders', {
+      restaurant_id: session.restaurantId,
+      items: [{ name: 'Thali', quantity: 1, price: 24900 }],
+      delivery_location: { lat: 18.5, lng: 73.8 },
+    });
+    const payment = await post('/api/demo/payment', { order_id: order.body.id });
+    const paid = await request(app)
+      .post('/api/payments/webhook')
+      .set('X-Signature', payment.body.signature)
+      .set('Content-Type', 'application/json')
+      .send(payment.body.body);
+    expect(paid.status).toBe(200);
+    expect((await post('/api/demo/payment', { order_id: (await createOrder()).id })).status).toBe(404);
   });
 
   it('refuses the race test to anyone but a demo customer', async () => {

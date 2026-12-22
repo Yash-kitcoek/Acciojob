@@ -15,6 +15,15 @@ const eventSchema = z.object({
   data: z.object({ order_id: z.string(), amount: z.number() }),
 });
 
+const digest = (timestamp: string | number, rawBody: Buffer | string) =>
+  createHmac('sha256', env.PAYMENT_WEBHOOK_SECRET).update(`${timestamp}.`).update(rawBody).digest();
+
+/** Builds the header a payment provider would send. */
+export function signPayment(rawBody: string): string {
+  const timestamp = Math.floor(Date.now() / 1000);
+  return `t=${timestamp},v1=${digest(timestamp, rawBody).toString('hex')}`;
+}
+
 /** Checks "t=<unix seconds>,v1=<hex HMAC-SHA256 of `<t>.<raw body>`>" and returns t. */
 export function verifySignature(rawBody: Buffer, header: string | undefined): number {
   const match = /^t=(\d{1,12}),\s*v1=([0-9a-f]{64})$/i.exec(header ?? '');
@@ -23,11 +32,7 @@ export function verifySignature(rawBody: Buffer, header: string | undefined): nu
   }
   
   const [, timestamp, supplied] = match;
-  const expected = createHmac('sha256', env.PAYMENT_WEBHOOK_SECRET)
-    .update(`${timestamp}.`)
-    .update(rawBody)
-    .digest();
-  if (!timingSafeEqual(expected, Buffer.from(supplied, 'hex'))) {
+  if (!timingSafeEqual(digest(timestamp, rawBody), Buffer.from(supplied, 'hex'))) {
     throw new AppError('Signature does not match', 401, 'INVALID_SIGNATURE');
   }
   

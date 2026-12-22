@@ -39,9 +39,7 @@ section > p { color: var(--muted); font-size: .93rem; margin: .2rem 0 .8rem; }
 #eta { color: var(--ink); margin: .6rem 0 0; }
 #eta strong { font-size: 1.7rem; color: var(--tomato); }
 .actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-top: auto; padding-top: 1rem; }
-label { font-size: .85rem; color: var(--muted); }
-select { display: block; }
-select, button { font: inherit; padding: .55rem .9rem; border-radius: 8px; border: 1px solid #a89a8a; background: var(--card); color: var(--ink); min-height: 44px; }
+button { font: inherit; padding: .55rem .9rem; border-radius: 8px; border: 1px solid #a89a8a; background: var(--card); color: var(--ink); min-height: 44px; }
 button { cursor: pointer; font-weight: 600; }
 button.primary { background: var(--tomato); border-color: var(--tomato); color: #fff; flex: 1; }
 button.primary:hover:enabled { background: #a92413; }
@@ -66,7 +64,12 @@ dd.pass { color: var(--leaf); }
 dd.fail { color: var(--tomato); font-weight: 600; }
 
 #riders { grid-column: 1; }
-#log { grid-column: 1 / -1; }
+#log { grid-column: 1; }
+.actions.quick { margin: 0; padding: 0; }
+#answer { color: var(--ink); font-size: 1rem; margin: .9rem 0 .4rem; min-height: 3em; }
+#evidence { font-size: .85rem; margin: 0; }
+td button.offer { background: var(--tomato); border-color: var(--tomato); color: #fff; font-weight: 600; }
+tr.offered td { background: #fdeeea; }
 #log ol { font: .85rem/1.7 Consolas, ui-monospace, monospace; height: 15rem; overflow: auto; background: #221c17; color: #f3eadd; border-radius: 8px; padding: .7rem .9rem; }
 #log li { white-space: pre-wrap; overflow-wrap: anywhere; }
 #log .event { color: #8fd6ae; }
