@@ -125,7 +125,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 22 December 2026, against MongoDB 6 and Redis 7 in Docker: **78 of 78 passed** in 18 seconds.
+Last full run, 22 December 2026, against MongoDB 6 and Redis 7 in Docker: **79 of 79 passed** in 21 seconds.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
 instant, cancel against accept, 20 deliveries of one payment, and 20 identical order requests.
@@ -148,6 +148,17 @@ process of each kind:
 | Slots left reserved | 0 |
 | Ready to accepted | p50 1.2 s, p95 1.9 s, max 31.7 s (an ignored offer) |
 
+The same scenario at the brief's pace, 300 orders in 120 seconds, with CPU limits:
+
+| Where | CPU | Delivered | Double assignments, over capacity |
+|---|---|---|---|
+| Laptop container, 512 MB | 0.5 | 300 of 300, p95 2.3 s | 0, 0 |
+| Laptop container, 512 MB | 0.1 | Did not finish in 275 s | Not measured |
+| Live site, Render free plan | 0.1 | 146 of 300, many requests timed out | 0, 0 |
+
+Under overload the rules held, but orders waited. The free plan is too small for this load. The app
+used about 150 MB of memory in the containers.
+
 ## AI usage log
 
 | Date | Tool | Task | Verification | Outcome |
@@ -161,6 +172,7 @@ process of each kind:
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
 - Riders learn about offers by asking; there is no push notification.
+- The live site on the free plan cannot handle 100 riders asking for offers every second; 0.5 CPU can.
 - The simulation is a short burst, not a sustained 50,000-order day.
 - There is no login; tokens come from the evaluation hook, the demo site or the token script.
 

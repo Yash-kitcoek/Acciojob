@@ -219,6 +219,7 @@ The provider and model are set by `SUPPORT_AI_PROVIDER` and `SUPPORT_AI_MODEL`.
 | Modular monolith | One deployment, simple transactions | Modules scale together within a process |
 | Transactions for offers | Clear guarantees | Retries when many orders want the same rider |
 | Polling outbox every second | No lost events, simple | Up to a second of delay |
+| Riders' offer lists share one read, at most 0.5 s old | 100 polling riders cost 2 reads a second, not 100 | An offer can show 0.5 s late; accepting always checks the database |
 | Full state per tracking event | Reconnect is trivial | More bytes and one read per change |
 | One offer at a time | Fair, no revoked offers | A silent rider costs 30 seconds |
 

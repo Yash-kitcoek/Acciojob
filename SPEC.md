@@ -31,9 +31,11 @@ covered by an automated test.
 | M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
 | M7 AI support, delay reasons | 10 | Done | Not yet run against the real Claude API, only a local stand-in |
-| Engineering | 10 | Done | Simulation against the deployed site |
+| Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |
 
 ## Simulation
+
+Results with CPU limits and on the live site are in [README.md](./README.md#simulation).
 
 `npm run simulate`, 22 December 2026, on one laptop with one API, one worker and one publisher
 process, MongoDB 6 and Redis 7 in Docker:
