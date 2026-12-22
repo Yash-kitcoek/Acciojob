@@ -19,7 +19,7 @@ export class RiderService {
     const rider = await Rider.findByIdAndUpdate(
       riderId,
       { isOnline },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     
     if (!rider) {

@@ -5,7 +5,7 @@ config();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  PORT: z.string().transform(Number).default('4000'),
+  PORT: z.coerce.number().default(4000),
   MONGODB_URI: z.string().min(1),
   REDIS_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32),
@@ -13,35 +13,35 @@ const envSchema = z.object({
   JWT_AUDIENCE: z.string().default('tomato-live-clients'),
   JWT_EXPIRES_IN: z.string().default('24h'),
   PAYMENT_WEBHOOK_SECRET: z.string().min(16),
-  PAYMENT_WEBHOOK_TOLERANCE_SECONDS: z.string().transform(Number).default('300'),
-  LOCATION_TTL_SECONDS: z.string().transform(Number).default('60'),
-  LOCATION_MAX_CLOCK_SKEW_SECONDS: z.string().transform(Number).default('30'),
-  DISPATCH_INITIAL_RADIUS_METERS: z.string().transform(Number).default('3000'),
-  DISPATCH_MAX_RADIUS_METERS: z.string().transform(Number).default('10000'),
-  DISPATCH_MAX_CANDIDATES: z.string().transform(Number).default('30'),
-  DISPATCH_GIVE_UP_MINUTES: z.string().transform(Number).default('60'),
-  OFFER_TTL_SECONDS: z.string().transform(Number).default('30'),
-  DISPATCH_RETRY_ATTEMPTS: z.string().transform(Number).default('5'),
-  DISPATCH_RETRY_BACKOFF_MS: z.string().transform(Number).default('1000'),
-  ETA_ASSUMED_SPEED_KMPH: z.string().transform(Number).default('20'),
-  ETA_BUFFER_MINUTES: z.string().transform(Number).default('3'),
-  ETA_MIN_MINUTES: z.string().transform(Number).default('5'),
+  PAYMENT_WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().default(300),
+  LOCATION_TTL_SECONDS: z.coerce.number().default(60),
+  LOCATION_MAX_CLOCK_SKEW_SECONDS: z.coerce.number().default(30),
+  DISPATCH_INITIAL_RADIUS_METERS: z.coerce.number().default(3000),
+  DISPATCH_MAX_RADIUS_METERS: z.coerce.number().default(10000),
+  DISPATCH_MAX_CANDIDATES: z.coerce.number().default(30),
+  DISPATCH_GIVE_UP_MINUTES: z.coerce.number().default(60),
+  OFFER_TTL_SECONDS: z.coerce.number().default(30),
+  DISPATCH_RETRY_ATTEMPTS: z.coerce.number().default(5),
+  DISPATCH_RETRY_BACKOFF_MS: z.coerce.number().default(1000),
+  ETA_ASSUMED_SPEED_KMPH: z.coerce.number().default(20),
+  ETA_BUFFER_MINUTES: z.coerce.number().default(3),
+  ETA_MIN_MINUTES: z.coerce.number().default(5),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
-  WORKER_CONCURRENCY: z.string().transform(Number).default('5'),
-  RATE_LIMIT_WINDOW_MS: z.string().transform(Number).default('60000'),
+  WORKER_CONCURRENCY: z.coerce.number().default(5),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().default(60000),
   SUPPORT_AI_API_KEY: z.string().trim().optional(),
   SUPPORT_AI_BASE_URL: z
     .string()
     .url()
     .default('https://generativelanguage.googleapis.com/v1beta/openai'),
   SUPPORT_AI_MODEL: z.string().default('gemini-3.5-flash-lite'),
-  SUPPORT_AI_DAILY_LIMIT: z.string().transform(Number).default('200'),
-  SUPPORT_AI_TIMEOUT_SECONDS: z.string().transform(Number).default('25'),
-  PREPARATION_THRESHOLD_MINUTES: z.string().transform(Number).default('20'),
+  SUPPORT_AI_DAILY_LIMIT: z.coerce.number().default(200),
+  SUPPORT_AI_TIMEOUT_SECONDS: z.coerce.number().default(25),
+  PREPARATION_THRESHOLD_MINUTES: z.coerce.number().default(20),
   ENABLE_EVAL_ACTORS: z.enum(['true', 'false']).default('false'),
   DEMO_MODE: z.enum(['true', 'false']).default('false'),
-  RATE_LIMIT_MAX_REQUESTS: z.string().transform(Number).default('1200'),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(1200),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -53,7 +53,7 @@ try {
 } catch (error) {
   if (error instanceof z.ZodError) {
     console.error('❌ Invalid environment variables:');
-    error.errors.forEach((err) => console.error(`  - ${err.path.join('.')}: ${err.message}`));
+    error.issues.forEach((err) => console.error(`  - ${err.path.join('.')}: ${err.message}`));
     process.exit(1);
   }
   throw error;

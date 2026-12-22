@@ -2,6 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 import { GeoPoint } from '../../shared/types';
 
 export interface IRider extends Document {
+  id: string;
   name: string;
   phoneNumber: string;
   passwordHash: string;

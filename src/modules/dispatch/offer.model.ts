@@ -2,6 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 import { OfferStatus } from '../../shared/types';
 
 export interface IOffer extends Document {
+  id: string;
   orderId: string;
   riderId: string;
   status: OfferStatus;

@@ -88,7 +88,7 @@ curl -s -X POST $BASE/api/orders/$ORDER_ID/status -H "Authorization: Bearer $RES
 
 ## Run it locally
 
-Needs Node.js 20 or later and Docker, which provides MongoDB as a replica set (required for
+Needs Node.js 22.12 or later and Docker, which provides MongoDB as a replica set (required for
 transactions) and Redis.
 
 ```bash
@@ -125,7 +125,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **80 of 80 passed** in 23 seconds.
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **80 of 80 passed** in 15 seconds.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
 instant, cancel against accept, 20 deliveries of one payment, and 20 identical order requests.
@@ -169,6 +169,7 @@ used about 150 MB of memory in the containers.
 | 21 Dec 2026 | Kiro AI | First scaffold, geospatial query, assignment transaction | See commit `foundation built` | Mostly replaced later |
 | 22 Dec 2026 | Claude Code | Dispatch retry, order lifecycle, tracking, demo site, deployment | Automated tests, browser and live checks | Pending author review |
 | 23 Dec 2026 | Claude Code | Load profiling, shared offer reads, token-check fix, free AI provider | Automated tests, CPU-capped containers, live questions | Pending author review |
+| 23 Dec 2026 | Claude Code | Upgrade Mongoose, Zod, BullMQ and Vitest; `npm audit` went from 17 to 0 findings | Automated tests, 200-order simulation | Pending author review |
 | 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
 ## Known limitations

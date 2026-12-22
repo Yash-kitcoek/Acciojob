@@ -158,7 +158,7 @@ export class OfferService {
       const offer = await Offer.findOneAndUpdate(
         { _id: offerId, riderId, status: OfferStatus.PENDING, expiresAt: { $gt: now } },
         { status: OfferStatus.ACCEPTED, respondedAt: now },
-        { session, new: true }
+        { session, returnDocument: 'after' }
       );
       if (!offer) {
         await this.explainRefusal(offerId, riderId, session);

@@ -8,6 +8,7 @@ export interface IOrderItem {
 }
 
 export interface IOrder extends Document {
+  id: string;
   customerId: string;
   restaurantId: string;
   items: IOrderItem[];
