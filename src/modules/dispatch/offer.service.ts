@@ -78,6 +78,12 @@ export class OfferService {
   ): Promise<DispatchResult | null> {
     try {
       return await mongoose.connection.transaction(async (session) => {
+        // On a retry another worker has usually won already; leave without touching the rider
+        const live = { orderId: order.id, status: OfferStatus.PENDING };
+        if (await Offer.exists(live).session(session)) {
+          return { reason: 'Order already has a live offer' };
+        }
+        
         // Checked again here because the rider may have changed since the search
         const reserved = await Rider.updateOne(
           {
