@@ -1,0 +1,47 @@
+import { config } from 'dotenv';
+import { z } from 'zod';
+
+config();
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.string().transform(Number).default('4000'),
+  MONGODB_URI: z.string().min(1),
+  REDIS_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32),
+  JWT_ISSUER: z.string().default('tomato-live'),
+  JWT_AUDIENCE: z.string().default('tomato-live-clients'),
+  JWT_EXPIRES_IN: z.string().default('24h'),
+  LOCATION_TTL_SECONDS: z.string().transform(Number).default('15'),
+  LOCATION_MAX_CLOCK_SKEW_SECONDS: z.string().transform(Number).default('30'),
+  DISPATCH_INITIAL_RADIUS_METERS: z.string().transform(Number).default('3000'),
+  DISPATCH_MAX_RADIUS_METERS: z.string().transform(Number).default('10000'),
+  DISPATCH_MAX_CANDIDATES: z.string().transform(Number).default('30'),
+  DISPATCH_RETRY_ATTEMPTS: z.string().transform(Number).default('5'),
+  DISPATCH_RETRY_BACKOFF_MS: z.string().transform(Number).default('1000'),
+  ETA_ASSUMED_SPEED_KMPH: z.string().transform(Number).default('20'),
+  ETA_BUFFER_MINUTES: z.string().transform(Number).default('3'),
+  ETA_MIN_MINUTES: z.string().transform(Number).default('5'),
+  CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
+  WORKER_CONCURRENCY: z.string().transform(Number).default('5'),
+  RATE_LIMIT_WINDOW_MS: z.string().transform(Number).default('60000'),
+  RATE_LIMIT_MAX_REQUESTS: z.string().transform(Number).default('100'),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+let env: Env;
+
+try {
+  env = envSchema.parse(process.env);
+} catch (error) {
+  if (error instanceof z.ZodError) {
+    console.error('❌ Invalid environment variables:');
+    error.errors.forEach((err) => console.error(`  - ${err.path.join('.')}: ${err.message}`));
+    process.exit(1);
+  }
+  throw error;
+}
+
+export { env };
