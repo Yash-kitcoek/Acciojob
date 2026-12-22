@@ -1,8 +1,10 @@
 import mongoose from 'mongoose';
 import { Order, IOrder } from './order.model';
 import { OutboxEvent } from '../../events/outbox.model';
-import { OrderStatus, EventType, GeoPoint } from '../../shared/types';
-import { NotFoundError, ValidationError } from '../../shared/errors';
+import { Assignment } from '../dispatch/assignment.model';
+import { Rider } from '../riders/rider.model';
+import { AssignmentStatus, OrderStatus, EventType, GeoPoint, JWTPayload } from '../../shared/types';
+import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 
 export interface CreateOrderDTO {
@@ -11,6 +13,46 @@ export interface CreateOrderDTO {
   deliveryLocation: GeoPoint;
   capacityUnits: number;
 }
+
+type OrderAction = 'pickup' | 'deliver' | 'cancel';
+
+const TRANSITIONS: Record<
+  OrderAction,
+  {
+    from: OrderStatus[];
+    to: OrderStatus;
+    assignment: AssignmentStatus;
+    timestamp: 'pickedUpAt' | 'completedAt' | 'cancelledAt';
+    releasesCapacity: boolean;
+  }
+> = {
+  pickup: {
+    from: [OrderStatus.ASSIGNED],
+    to: OrderStatus.PICKED_UP,
+    assignment: AssignmentStatus.PICKED_UP,
+    timestamp: 'pickedUpAt',
+    releasesCapacity: false,
+  },
+  deliver: {
+    from: [OrderStatus.PICKED_UP],
+    to: OrderStatus.DELIVERED,
+    assignment: AssignmentStatus.COMPLETED,
+    timestamp: 'completedAt',
+    releasesCapacity: true,
+  },
+  cancel: {
+    from: [
+      OrderStatus.CREATED,
+      OrderStatus.PREPARING,
+      OrderStatus.READY_FOR_DISPATCH,
+      OrderStatus.ASSIGNED,
+    ],
+    to: OrderStatus.CANCELLED,
+    assignment: AssignmentStatus.CANCELLED,
+    timestamp: 'cancelledAt',
+    releasesCapacity: true,
+  },
+};
 
 export class OrderService {
   async createOrder(dto: CreateOrderDTO): Promise<IOrder> {
@@ -40,7 +82,7 @@ export class OrderService {
       
       // Validate state transition
       if (order.status !== OrderStatus.PREPARING && order.status !== OrderStatus.CREATED) {
-        throw new ValidationError(
+        throw new ConflictError(
           `Cannot mark order as ready from status: ${order.status}`
         );
       }
@@ -78,25 +120,50 @@ export class OrderService {
     }
   }
   
-  async updateOrderStatus(
-    orderId: string,
-    status: OrderStatus,
-    assignedRiderId?: string
-  ): Promise<IOrder> {
-    const order = await Order.findById(orderId);
+  /**
+   * Move an order through pickup, delivery or cancellation. Order, assignment and
+   * rider capacity commit together, so reserved capacity is released exactly once.
+   */
+  async transitionOrder(orderId: string, action: OrderAction, actor: JWTPayload): Promise<IOrder> {
+    const transition = TRANSITIONS[action];
     
-    if (!order) {
-      throw new NotFoundError('Order');
-    }
+    const order = await mongoose.connection.transaction(async (session) => {
+      const order = await Order.findById(orderId).session(session);
+      
+      if (!order) {
+        throw new NotFoundError('Order');
+      }
+      
+      const ownerId = action === 'cancel' ? order.customerId : order.assignedRiderId;
+      if (actor.role !== 'admin' && ownerId !== actor.userId) {
+        throw new ForbiddenError(`You cannot ${action} this order`);
+      }
+      
+      if (!transition.from.includes(order.status)) {
+        throw new ConflictError(`Cannot ${action} order from status: ${order.status}`);
+      }
+      
+      order.status = transition.to;
+      await order.save({ session });
+      
+      const assignment = await Assignment.findOneAndUpdate(
+        { orderId },
+        { status: transition.assignment, [transition.timestamp]: new Date() },
+        { session }
+      );
+      
+      if (assignment && transition.releasesCapacity) {
+        await Rider.updateOne(
+          { _id: assignment.riderId },
+          { $inc: { availableCapacityUnits: assignment.reservedUnits } },
+          { session }
+        );
+      }
+      
+      return order;
+    });
     
-    order.status = status;
-    if (assignedRiderId !== undefined) {
-      order.assignedRiderId = assignedRiderId;
-    }
-    
-    await order.save();
-    logger.info('Order status updated', { orderId, status, assignedRiderId });
-    
+    logger.info('Order status updated', { orderId, status: order.status, actor: actor.userId });
     return order;
   }
   

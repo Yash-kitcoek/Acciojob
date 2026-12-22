@@ -39,4 +39,27 @@ router.post(
   (req, res, next) => orderController.markOrderReady(req, res, next)
 );
 
+// Pick up and deliver (assigned rider only)
+router.post(
+  '/:orderId/pickup',
+  requireRole('rider', 'admin'),
+  validate(orderIdSchema),
+  orderController.transitionOrder('pickup')
+);
+
+router.post(
+  '/:orderId/deliver',
+  requireRole('rider', 'admin'),
+  validate(orderIdSchema),
+  orderController.transitionOrder('deliver')
+);
+
+// Cancel before pickup (owning customer only)
+router.post(
+  '/:orderId/cancel',
+  requireRole('customer', 'admin'),
+  validate(orderIdSchema),
+  orderController.transitionOrder('cancel')
+);
+
 export default router;

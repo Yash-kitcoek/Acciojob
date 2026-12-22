@@ -68,6 +68,17 @@ export class OrderController {
     }
   }
   
+  transitionOrder(action: 'pickup' | 'deliver' | 'cancel') {
+    return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+      try {
+        const order = await orderService.transitionOrder(req.params.orderId, action, req.user!);
+        res.json({ orderId: order._id, status: order.status });
+      } catch (error) {
+        next(error);
+      }
+    };
+  }
+  
   async getMyOrders(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const customerId = req.user!.userId;
