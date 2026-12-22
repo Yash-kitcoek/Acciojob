@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tomato Live: order dispatch and live tracking</title>
+  <meta name="description" content="Place an order and watch the backend assign the nearest free rider, then track the delivery live.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='18' r='12' fill='%23d8341f'/><path d='M16 9l-6-3 6 0 0-4 2 4 5 0z' fill='%232f7d4f'/></svg>">
+  <link rel="stylesheet" href="/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Tomato <span>Live</span></h1>
+    <p id="city">Setting up your riders…</p>
+    <nav>
+      <span id="health" class="pill" role="status">Checking backend</span>
+      <a href="https://github.com/Yash-kitcoek/Acciojob">Source code</a>
+    </nav>
+  </header>
+
+  <main>
+    <div id="map" role="region" aria-label="Map of restaurant, customer and riders"></div>
+
+    <section id="order" aria-labelledby="order-title">
+      <h2 id="order-title">Your order</h2>
+      <p id="message" role="status" aria-live="polite">Loading…</p>
+      <ol id="steps">
+        <li data-status="CREATED"><b>Order placed</b><span></span></li>
+        <li data-status="READY_FOR_DISPATCH"><b>Food ready, dispatch queued</b><span></span></li>
+        <li data-status="ASSIGNED"><b>Rider assigned</b><span></span></li>
+        <li data-status="PICKED_UP"><b>Picked up</b><span></span></li>
+        <li data-status="DELIVERED"><b>Delivered</b><span></span></li>
+      </ol>
+      <p id="eta" hidden><strong></strong> <span>estimated arrival</span></p>
+      <div class="actions">
+        <label id="units-label">Order size
+          <select id="units">
+            <option value="1">1 unit</option>
+            <option value="2" selected>2 units</option>
+            <option value="4">4 units</option>
+          </select>
+        </label>
+        <button id="next" class="primary" disabled>Place order</button>
+        <button id="cancel" hidden>Cancel order</button>
+      </div>
+    </section>
+
+    <section id="riders" aria-labelledby="riders-title">
+      <h2 id="riders-title">Riders near the restaurant</h2>
+      <p>The nearest rider who is online, has fresh GPS and has room gets the order. Change any of these and place another order.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Rider table">
+        <table>
+          <thead><tr><th>Rider</th><th>Distance</th><th>Room</th><th>Online</th><th>GPS</th><th>Can take this order?</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="proof" aria-labelledby="proof-title">
+      <h2 id="proof-title">Try to break it</h2>
+      <p>Runs the real dispatch code against the live database, then counts what was saved.</p>
+      <button id="race" disabled>Run the race test</button>
+      <dl id="race-result" aria-live="polite">
+        <div><dt>One order dispatched 100 times at once</dt><dd id="race-same">Must create exactly 1 assignment</dd></div>
+        <div><dt>Two 2-unit orders, one rider with 3 units left</dt><dd id="race-slot">Must assign only 1, never go below 0</dd></div>
+      </dl>
+    </section>
+
+    <section id="log" aria-labelledby="log-title">
+      <h2 id="log-title">What the backend is doing</h2>
+      <p><span id="pings">0</span> rider location pings sent from this page.</p>
+      <ol tabindex="0" aria-label="Requests and live events"></ol>
+    </section>
+  </main>
+
+  <noscript>This demo needs JavaScript.</noscript>
+  <script src="/leaflet/leaflet.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

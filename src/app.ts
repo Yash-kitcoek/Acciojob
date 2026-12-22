@@ -1,21 +1,37 @@
+import path from 'path';
 import express, { Application } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler } from './middleware/error-handler';
-import { apiLimiter } from './middleware/rate-limit';
+import { apiLimiter, demoLimiter } from './middleware/rate-limit';
 
 // Routes
 import healthRoutes from './modules/health/health.routes';
 import orderRoutes from './modules/orders/order.routes';
 import riderRoutes from './modules/riders/rider.routes';
 import trackingRoutes from './modules/tracking/tracking.routes';
+import demoRoutes from './modules/demo/demo.routes';
 
 export function createApp(): Application {
   const app = express();
   
+  // One proxy (the hosting platform) sits in front, so req.ip is the real client
+  app.set('trust proxy', 1);
+  
   // Security middleware
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          'img-src': ["'self'", 'data:', 'https://tile.openstreetmap.org'],
+          'connect-src': ["'self'", 'ws:', 'wss:'],
+        },
+      },
+      // OpenStreetMap requires a referrer on tile requests
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    })
+  );
   app.use(
     cors({
       origin: env.CORS_ORIGIN,
@@ -35,6 +51,12 @@ export function createApp(): Application {
   app.use('/api/orders', orderRoutes);
   app.use('/api/riders', riderRoutes);
   app.use('/api/tracking', trackingRoutes);
+  
+  if (env.DEMO_MODE === 'true') {
+    app.use('/api/demo', demoLimiter, demoRoutes);
+    app.use('/leaflet', express.static(path.join(__dirname, '../node_modules/leaflet/dist')));
+    app.use(express.static(path.join(__dirname, '../public')));
+  }
   
   // 404 handler
   app.use((_req, res) => {

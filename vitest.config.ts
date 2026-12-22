@@ -17,6 +17,7 @@ export default defineConfig({
       JWT_AUDIENCE: 'tomato-live-clients',
       DISPATCH_RETRY_BACKOFF_MS: '50',
       RATE_LIMIT_MAX_REQUESTS: '1000',
+      DEMO_MODE: 'true',
       LOG_LEVEL: 'error',
     },
   },
