@@ -1,9 +1,11 @@
-import { Worker, Job } from 'bullmq';
+import { Worker, Job, DelayedError } from 'bullmq';
 import { redis } from '../../config/redis';
 import { env } from '../../config/env';
 import { assignmentService } from './assignment.service';
 import { DispatchJobData } from './queue';
 import { logger } from '../../shared/logger';
+
+const MAX_RETRY_DELAY_MS = 30000;
 
 export class DispatchWorkerService {
   private worker: Worker<DispatchJobData> | null = null;
@@ -16,21 +18,28 @@ export class DispatchWorkerService {
     
     this.worker = new Worker<DispatchJobData>(
       'dispatch',
-      async (job: Job<DispatchJobData>) => {
+      async (job: Job<DispatchJobData>, token?: string) => {
         const { orderId, eventId } = job.data;
         
         logger.info('Processing dispatch job', {
           jobId: job.id,
           orderId,
           eventId,
-          attemptNumber: job.attemptsMade + 1,
+          attemptNumber: job.attemptsStarted,
         });
         
-        const result = await assignmentService.dispatchOrder(orderId, job.attemptsMade + 1);
+        const result = await assignmentService.dispatchOrder(orderId, job.attemptsStarted);
         
-        if (!result.success && result.reason !== 'No eligible riders within radius') {
-          // Throw to trigger retry for transient failures
-          throw new Error(result.reason || 'Dispatch failed');
+        if (result.retry) {
+          // Re-delay instead of throwing: a ready order must keep waiting for a rider
+          // until it is assigned or cancelled, not fail after a fixed number of attempts.
+          const delay = Math.min(
+            env.DISPATCH_RETRY_BACKOFF_MS * 2 ** (job.attemptsStarted - 1),
+            MAX_RETRY_DELAY_MS
+          );
+          logger.warn('Dispatch will be retried', { orderId, reason: result.reason, delay });
+          await job.moveToDelayed(Date.now() + delay, token);
+          throw new DelayedError();
         }
         
         return result;

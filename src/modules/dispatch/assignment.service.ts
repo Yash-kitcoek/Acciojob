@@ -13,6 +13,7 @@ export interface DispatchResult {
   orderId: string;
   riderId?: string;
   reason: string;
+  retry?: boolean; // true when a later attempt could still assign the order
   error?: string;
 }
 
@@ -45,7 +46,11 @@ export class AssignmentService {
       
       // Step 2: Find nearby eligible riders
       const [pickupLng, pickupLat] = order.restaurantLocation.coordinates;
-      const radius = env.DISPATCH_INITIAL_RADIUS_METERS;
+      // Double the search radius on every attempt, up to the configured maximum
+      const radius = Math.min(
+        env.DISPATCH_INITIAL_RADIUS_METERS * 2 ** (attemptNo - 1),
+        env.DISPATCH_MAX_RADIUS_METERS
+      );
       
       const candidates = await riderService.findNearbyEligibleRiders(
         pickupLng,
@@ -67,6 +72,7 @@ export class AssignmentService {
           success: false,
           orderId,
           reason: 'No eligible riders within radius',
+          retry: true,
         };
       }
       
@@ -116,18 +122,31 @@ export class AssignmentService {
           );
           
           // Step 5: Update order
-          order.status = OrderStatus.ASSIGNED;
-          order.assignedRiderId = candidate._id.toString();
-          await order.save({ session });
+          // Conditional: the order may have been cancelled since it was loaded
+          const orderUpdateResult = await Order.updateOne(
+            { _id: order._id, status: OrderStatus.READY_FOR_DISPATCH },
+            { status: OrderStatus.ASSIGNED, assignedRiderId: candidate._id.toString() },
+            { session }
+          );
           
-          await DispatchAttempt.create({
-            orderId,
-            attemptNo,
-            reason: 'Assignment successful',
-            candidateCount: candidates.length,
-            selectedRiderId: candidate._id.toString(),
-            success: true,
-          });
+          if (orderUpdateResult.matchedCount === 0) {
+            await session.abortTransaction();
+            return { success: false, orderId, reason: 'Order no longer dispatchable' };
+          }
+          
+          await DispatchAttempt.create(
+            [
+              {
+                orderId,
+                attemptNo,
+                reason: 'Assignment successful',
+                candidateCount: candidates.length,
+                selectedRiderId: candidate._id.toString(),
+                success: true,
+              },
+            ],
+            { session }
+          );
           
           await session.commitTransaction();
           
@@ -176,6 +195,7 @@ export class AssignmentService {
         success: false,
         orderId,
         reason: 'All candidate assignments failed',
+        retry: true,
       };
     } catch (error: any) {
       logger.error('Dispatch failed', { orderId, error: error.message, stack: error.stack });
@@ -183,6 +203,7 @@ export class AssignmentService {
         success: false,
         orderId,
         reason: 'Dispatch error',
+        retry: true,
         error: error.message,
       };
     } finally {

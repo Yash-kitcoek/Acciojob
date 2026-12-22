@@ -1,13 +1,12 @@
 import { beforeAll, afterAll } from 'vitest';
 import mongoose from 'mongoose';
+import { env } from '../src/config/env';
 import { redis } from '../src/config/redis';
 
 beforeAll(async () => {
-  // Use test database
-  const testMongoUri = process.env.MONGODB_URI?.replace('/tomato_live', '/tomato_live_test') || 
-    'mongodb://localhost:27017/tomato_live_test?replicaSet=rs0';
-  
-  await mongoose.connect(testMongoUri);
+  await mongoose.connect(env.MONGODB_URI);
+  // Wait for the unique and 2dsphere indexes the tests rely on
+  await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
 });
 
 afterAll(async () => {
