@@ -169,6 +169,19 @@ POST /api/orders/:orderId/ready
 
 Response: `202 Accepted` - dispatch queued
 
+#### Pick Up / Deliver (Assigned Rider)
+```http
+POST /api/orders/:orderId/pickup
+POST /api/orders/:orderId/deliver
+```
+
+#### Cancel Before Pickup (Owning Customer)
+```http
+POST /api/orders/:orderId/cancel
+```
+
+Delivering or cancelling releases the rider's reserved capacity. An invalid transition returns `409 Conflict`.
+
 #### Rider Location Ping
 ```http
 POST /api/riders/me/location
@@ -200,7 +213,10 @@ socket.emit('track-order', 'orderId');
 
 // Listen for updates
 socket.on('rider.location.updated', (data) => {
-  console.log(data);
+  console.log(data); // { orderId, location: { lat, lng }, recordedAt, orderStatus, etaMinutes }
+});
+socket.on('order.status.updated', (data) => {
+  console.log(data); // { orderId, status }
 });
 ```
 
@@ -256,11 +272,12 @@ If `matchedCount === 0`, rider no longer eligible - try next candidate.
 | 21-Dec-24 | Kiro AI | End-to-end implementation scaffold | Reviewed all code, checked MongoDB transactions, verified concurrency logic | Accepted with manual review |
 | 21-Dec-24 | Kiro AI | Geospatial query implementation | Verified GeoJSON format, tested 2dsphere index | Accepted |
 | 21-Dec-24 | Kiro AI | Atomic assignment transaction | Traced through conditional update logic, wrote concurrent test | Accepted after adding comments |
+| 22-Dec-26 | Claude Code | Dispatch retry, order lifecycle, live tracking events, config fixes, tests | 16 automated tests against real MongoDB and Redis; smoke test of API, worker and publisher together | Pending author review |
 
 ## 📝 Known Limitations
 
 1. **ETA**: Uses straight-line Haversine distance, not road routing
-2. **Radius Expansion**: Currently fixed radius; could implement progressive expansion if no riders found
+2. **Waiting orders**: An order with no rider nearby is retried at least every 30 seconds until assigned or cancelled; there is no timeout
 3. **Metrics**: Basic logging only; production would need Prometheus/Grafana
 4. **Load Testing**: Not yet tested at 50k orders/day scale
 

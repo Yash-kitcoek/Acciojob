@@ -293,9 +293,16 @@ await Assignment.create([{
   reservedUnits: order.capacityUnits
 }], { session });
 
-order.status = ASSIGNED;
-order.assignedRiderId = candidate._id;
-await order.save({ session });
+// Conditional too: the order may have been cancelled since it was loaded
+const updated = await Order.updateOne(
+  { _id: order._id, status: READY_FOR_DISPATCH },
+  { status: ASSIGNED, assignedRiderId: candidate._id },
+  { session }
+);
+if (updated.matchedCount === 0) {
+  await session.abortTransaction();
+  return; // No longer dispatchable
+}
 
 await session.commitTransaction();
 ```
@@ -305,6 +312,12 @@ await session.commitTransaction();
 - Both try to reserve capacity
 - Only one `updateOne` matches the conditions
 - Other worker's `matchedCount === 0`, tries next rider
+
+### No Rider Available
+The job is re-delayed with exponential backoff (capped at 30 seconds) until the order is assigned or cancelled. The search radius doubles on each attempt, from `DISPATCH_INITIAL_RADIUS_METERS` up to `DISPATCH_MAX_RADIUS_METERS`.
+
+### Capacity Release
+Delivery and cancellation update the order, the assignment and the rider's capacity in one transaction. Only the first valid transition succeeds, so capacity is released exactly once.
 
 ## Concurrency Invariants
 
@@ -395,6 +408,8 @@ socket.on('track-order', async (orderId) => {
 ```
 
 ### Broadcast
+The worker runs in a different process from the sockets, so events are published to a Redis channel. Every API process subscribes and forwards them to its own clients.
+
 ```typescript
 // After rider location update:
 io.to(`order:${orderId}`).emit('rider.location.updated', {
@@ -544,7 +559,7 @@ etaMinutes = max(etaMinutes, MIN_ETA);
 ## Future Improvements
 
 1. **Route-based ETA**: Integrate real routing API
-2. **Radius Expansion**: Progressively search wider if no riders
+2. **Dispatch Timeout**: Escalate orders that wait too long for a rider
 3. **Load Balancing**: Consider rider current load, not just capacity
 4. **Metrics Dashboard**: Prometheus + Grafana
 5. **Chaos Testing**: Simulate network partitions, process crashes

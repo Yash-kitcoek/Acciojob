@@ -1,8 +1,8 @@
 # Project Status - Tomato Live Backend
 
-**Last Updated**: December 21, 2026  
+**Last Updated**: December 22, 2026  
 **Competition Deadline**: December 26, 2026 23:59 IST  
-**Status**: ✅ **PRODUCTION READY - TESTING PHASE**
+**Status**: Core flow implemented and tested locally; not deployed yet
 
 ---
 
@@ -65,7 +65,7 @@
 
 #### 6. Testing Infrastructure
 - [x] Vitest configuration
-- [x] Test setup with MongoDB in-memory
+- [x] Test setup with real MongoDB and Redis (Docker)
 - [x] Concurrency test suite
 - [x] Manual testing checklist
 
