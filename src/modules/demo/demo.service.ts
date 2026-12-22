@@ -15,8 +15,8 @@ import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
 
 // Each visitor gets a city of their own, so one visitor's riders never take another's order.
+// Not Pune: evaluators seed their riders there.
 const CITIES: { name: string; center: [number, number] }[] = [
-  { name: 'Pune', center: [73.8567, 18.5204] },
   { name: 'Bengaluru', center: [77.5946, 12.9716] },
   { name: 'Hyderabad', center: [78.4744, 17.3753] },
   { name: 'Delhi', center: [77.2167, 28.6315] },
