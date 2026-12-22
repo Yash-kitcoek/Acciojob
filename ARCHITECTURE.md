@@ -1,569 +1,227 @@
-# Tomato Live - Architecture Documentation
+# Architecture
 
-## System Overview
+One codebase, three processes. Business rules are protected by MongoDB transactions and unique
+indexes. The queue only decides when work runs, never whether it is correct.
 
-Tomato Live is a backend system for food delivery order dispatch and real-time tracking. It handles 50,000 orders/day, assigns riders based on proximity and availability, enforces capacity constraints, and provides live location tracking.
-
-## Core Requirements
-
-1. **Nearest Eligible Rider**: Select rider based on distance, online status, fresh GPS ping, and available capacity
-2. **No Duplicate Assignment**: Concurrent requests must not assign the same order twice
-3. **Capacity Safety**: Multiple orders cannot exceed a rider's capacity
-4. **Async Dispatch**: HTTP response returns immediately; worker handles assignment
-5. **Reliable Events**: Order state and dispatch event must commit atomically
-6. **Live Tracking**: Customers see real-time rider location and ETA
-
-## Architecture Diagram
-
-```
-┌─────────────┐
-│  Restaurant │──┐
-└─────────────┘  │
-                 │  POST /orders/:id/ready
-                 ↓
-         ┌───────────────┐
-         │  Order API    │
-         │  (Express)    │
-         └───────────────┘
-                 │
-                 │ DB Transaction:
-                 │ 1. Update order status
-                 │ 2. Insert outbox event
-                 ↓
-         ┌───────────────┐
-         │   MongoDB     │
-         │ orders+outbox │
-         └───────────────┘
-                 │
-                 │ Outbox publisher polls
-                 ↓
-         ┌───────────────┐
-         │ Redis/BullMQ  │
-         │ dispatch queue│
-         └───────────────┘
-                 │
-                 │ Job dequeued
-                 ↓
-         ┌───────────────┐
-         │ Dispatch      │
-         │ Worker        │
-         └───────────────┘
-                 │
-                 │ 1. Geo search
-                 │ 2. Atomic reservation
-                 ↓
-         ┌───────────────┐
-         │   MongoDB     │
-         │ riders+assign │
-         └───────────────┘
-                 │
-                 │ Assignment event
-                 ↓
-         ┌───────────────┐
-┌────────│ Tracking      │
-│        │ Gateway (WS)  │
-│        └───────────────┘
-│                │
-│                │ rider.location.updated
-│                ↓
-│        ┌───────────────┐
-│        │   Customer    │
-│        └───────────────┘
-│
-│ POST /riders/me/location
-│
-│        ┌───────────────┐
-└────────│  Rider App    │
-         └───────────────┘
+```mermaid
+flowchart LR
+  C[Customer] & R[Restaurant] & D[Rider] -->|HTTPS| API
+  P[Payment provider] -->|signed webhook| API
+  API[API process] <-->|state, outbox| M[(MongoDB)]
+  PUB[Outbox publisher] -->|reads outbox, expires offers| M
+  PUB -->|dispatch jobs| Q[(Redis / BullMQ)]
+  Q --> W[Dispatch worker]
+  W -->|creates offers| M
+  API & W -.->|order changed| Q
+  Q -.->|pub/sub| API
+  API ==>|SSE| C
+  API -->|tools| AI[Claude API]
 ```
 
-## Component Responsibilities
+| Module | Responsibility |
+|---|---|
+| `orders` | Creation, idempotency, state machine |
+| `payments` | Webhook signature, payment events |
+| `dispatch` | Offers, accept, expiry, queue, worker |
+| `riders` | Location, availability, nearest-rider search |
+| `tracking` | SSE streams, snapshots, ETA |
+| `support` | AI answers, tools, delay classification |
+| `evaluation`, `demo` | Test users; both are off by default |
+| `events` | Outbox and its publisher |
 
-| Component | Responsibility | Why Separate |
-|-----------|----------------|--------------|
-| **Order API** | Validate and persist order state; create dispatch intent | HTTP stays fast and predictable |
-| **Outbox Publisher** | Poll pending events and enqueue to Redis | Prevents lost events if Redis fails after DB commit |
-| **BullMQ Worker** | Select rider, reserve capacity, commit assignment | Retryable, scalable independently |
-| **Location API** | Authenticate rider, validate GPS, update location | Separates untrusted device input |
-| **Tracking Gateway** | Authorize subscriptions, broadcast location updates | Keeps persistent connections separate from request/response |
+On Render the three processes run in one service (`dist/all.js`) because the free plan offers only
+one. If one dies, all stop and the platform restarts a complete system. Nothing is shared in memory,
+so each can become its own service without code changes.
 
-## Data Model
+## Order lifecycle
 
-### Collections
-
-#### `orders`
-```javascript
-{
-  _id: ObjectId,
-  customerId: String,
-  restaurantLocation: GeoJSON Point,
-  deliveryLocation: GeoJSON Point,
-  capacityUnits: Number,
-  status: Enum,
-  assignedRiderId: String,
-  createdAt: Date,
-  updatedAt: Date
-}
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED
+  PLACED --> ACCEPTED: verified payment
+  ACCEPTED --> READY: restaurant
+  READY --> PICKED_UP: assigned rider
+  PICKED_UP --> DELIVERED: assigned rider
+  PLACED --> CANCELLED: customer, restaurant
+  ACCEPTED --> CANCELLED: customer, restaurant
+  READY --> CANCELLED: restaurant
 ```
 
-Indexes:
-- `{ status: 1, createdAt: 1 }` - Find ready orders
-- `{ assignedRiderId: 1, status: 1 }` - Rider's active orders
+One table in `order.service.ts` holds every legal move and who may make it. An admin may make each
+of them except `ACCEPTED`, which only a verified payment can set. Anything else returns 409, or 403
+if that role can never do it. The brief does not define who may cancel when. This policy is a choice:
+once food is cooked, the customer can no longer cancel.
 
-#### `riders`
-```javascript
-{
-  _id: ObjectId,
-  name: String,
-  phoneNumber: String,
-  passwordHash: String,
-  isOnline: Boolean,
-  location: GeoJSON Point,
-  lastPingAt: Date,
-  totalCapacityUnits: Number,
-  availableCapacityUnits: Number,
-  createdAt: Date,
-  updatedAt: Date
-}
+Progress of the rider search is a separate field, `dispatch_status`: `NOT_QUEUED`, `QUEUED`,
+`OFFER_PENDING`, `NO_RIDER_AVAILABLE`, `ASSIGNED`.
+
+**Idempotent creation.** The order and a record of (customer, key, hash of the body) are saved in one
+transaction, with a unique index on customer and key. Of twenty identical requests, one commits and
+the others return its order. The same key with a different body returns 409. Keys last 24 hours.
+
+## Payments
+
+1. The raw bytes are kept, because the signature covers them exactly as sent.
+2. HMAC-SHA256 is compared in constant time, then the timestamp must be within 5 minutes.
+3. In one transaction, the event is stored under its unique id and the order moves from `PLACED` to
+   `ACCEPTED`, if the amount matches.
+
+A repeated event breaks the unique index, so nothing happens twice. A rejected event is not stored,
+so a corrected delivery can still succeed.
+
+## Dispatch
+
+```mermaid
+sequenceDiagram
+  participant R as Restaurant
+  participant A as API
+  participant M as MongoDB
+  participant P as Publisher
+  participant W as Worker
+  participant D as Rider
+  R->>A: status READY
+  A->>M: READY + outbox event (one transaction)
+  A-->>R: 200
+  P->>M: read outbox
+  P->>W: job through Redis
+  W->>M: find nearest eligible riders
+  W->>M: reserve slot + create offer (one transaction)
+  D->>A: accept
+  A->>M: offer, order, assignment (one transaction)
+  Note over P,M: after 30 s without accept
+  P->>M: expire offer, free slot, new outbox event
 ```
 
-Indexes:
-- `{ location: "2dsphere" }` - **Critical**: Geospatial nearest-neighbor search
-- `{ isOnline: 1, lastPingAt: 1, availableCapacityUnits: 1 }` - Eligibility filter
+**Who gets the offer.** The nearest rider to the restaurant who is online, was seen in the last 60
+seconds, has a free slot and has not had this order before. The search starts at 3 km and doubles on
+each retry up to 10 km. The reservation repeats these conditions inside the transaction, because the
+rider may have changed since the search.
 
-#### `assignments`
-```javascript
-{
-  _id: ObjectId,
-  orderId: String,  // UNIQUE INDEX - duplicate prevention
-  riderId: String,
-  status: Enum,
-  reservedUnits: Number,
-  assignedAt: Date,
-  completedAt: Date,
-  createdAt: Date,
-  updatedAt: Date
-}
-```
+**No rider.** The job is delayed with backoff of up to 30 seconds and tried again for 60 minutes.
 
-Indexes:
-- `{ orderId: 1 }` **UNIQUE** - **Critical**: Database-level duplicate guard
-- `{ riderId: 1, status: 1 }` - Rider assignment history
+### Offers
 
-#### `outbox_events`
-```javascript
-{
-  _id: ObjectId,
-  aggregateId: String,
-  eventType: Enum,
-  payload: Object,
-  status: Enum (PENDING | PUBLISHED | FAILED),
-  attempts: Number,
-  createdAt: Date,
-  publishedAt: Date,
-}
-```
+`PENDING` becomes `ACCEPTED`, `EXPIRED` or `CANCELLED`. All three changes are conditional updates of
+the same document from `PENDING`, so exactly one wins, however close together they run.
 
-Indexes:
-- `{ status: 1, createdAt: 1 }` - Publisher scans
+- **No double assignment.** A partial unique index allows one `PENDING` offer per order. A unique
+  index allows one assignment per order. The order must have no rider when an accept commits.
+- **Capacity.** One order uses one slot. Creating an offer takes the slot with a conditional
+  decrement that cannot go below zero. Accepting keeps it. Expiry, cancellation and delivery each
+  give it back in the same transaction as their state change, so it happens once.
+- **Late accept.** The accept route compares `expiresAt` with the server clock. It refuses a late
+  rider with `OFFER_EXPIRED` even if the expiry check has not run yet.
+- **Expiry survives restarts.** `expiresAt` is in the database and checked every second. There are no
+  in-memory timers.
 
-## State Machines
+### Delivery guarantees
 
-### Order Status
-```
-CREATED → PREPARING → READY_FOR_DISPATCH → ASSIGNED → PICKED_UP → DELIVERED
-                                      ↓
-                                  CANCELLED
-```
+The queue delivers at least once, so every step can safely run again.
 
-**Rules:**
-- Only `PREPARING` or `CREATED` can transition to `READY_FOR_DISPATCH`
-- Once `ASSIGNED`, cannot go back to `READY_FOR_DISPATCH`
+| Failure | What happens |
+|---|---|
+| Redis is down when an order becomes ready | The outbox event stays in MongoDB and is published later |
+| Redis loses its data | Orders waiting over a minute are queued again; a stable job id prevents duplicates |
+| A job runs twice | The second run finds a live offer, or a rider, and stops |
+| The worker dies after committing an offer | The offer is valid; the rider sees it, or it expires |
+| The publisher dies | Offers cannot be accepted late; expiry and publishing resume on restart |
+| Two publishers run | Expiry and publishing are both safe to repeat |
 
-### Assignment Status
-```
-ASSIGNED → PICKED_UP → COMPLETED
-    ↓
-CANCELLED / FAILED
-```
+## Locations
 
-**Rules:**
-- Capacity is released exactly once when status becomes `COMPLETED`, `CANCELLED`, or `FAILED`
+A ping is one conditional update: overwrite the rider's position if the new timestamp is not older.
+Out-of-order pings therefore lose. No history is kept, so data does not grow with pings.
 
-## Core Flow: Order Dispatch
+| Riders | Writes per second at one ping every 5 seconds |
+|---|---|
+| 100 | 20 |
+| 1,000 | 200 |
+| 10,000 | 2,000 |
 
-### 1. Mark Order Ready
+These are calculations, not measurements.
 
-```typescript
-// Transaction:
-const session = await mongoose.startSession();
-session.startTransaction();
+**Why MongoDB `2dsphere` and not Redis GEO.** Position, freshness and free slots live in one document,
+so search and reservation use the same data and the same transaction. Redis GEO would take writes
+faster, but could disagree with the database, and every candidate would still need checking there.
+The next steps for a larger fleet would be batching writes, sharding riders by city, and then using
+Redis GEO for the search only.
 
-order.status = READY_FOR_DISPATCH;
-await order.save({ session });
+## Tracking
 
-await OutboxEvent.create([{
-  aggregateId: orderId,
-  eventType: 'ORDER_READY',
-  payload: { orderId, ... }
-}], { session });
+`GET /api/orders/:id/track` checks ownership, then sends the current state at once and again after
+each change. Any process can announce "order changed" through Redis pub/sub. Each API process with a
+listener reads the state once and sends it to all its listeners. A comment every 15 seconds keeps
+proxies from closing the connection.
 
-await session.commitTransaction();
-```
+Every event is the complete state, so a client that reconnects or misses an event is never wrong.
+The cost is one database read per change of a watched order. Coordinates are sent, but no addresses,
+phone numbers or names.
 
-**Why Transaction?**
-- If Redis enqueue fails after order update, event remains in outbox
-- Publisher retries later
-- Avoids dual-write problem
+**ETA** = straight-line distance / 20 km/h + 3 minutes, at least 5. Before pickup, the path goes
+through the restaurant. If the rider was last seen over 60 seconds ago, there is no ETA.
 
-### 2. Outbox Publisher
+## AI support
 
-```typescript
-const pending = await OutboxEvent.find({ status: 'PENDING' });
+`POST /api/support/ask` checks access first. Another customer's order and an unknown one return the
+same 404. Claude then answers using four read-only tools:
 
-for (const event of pending) {
-  await dispatchQueue.add('dispatch-order', 
-    { orderId, eventId },
-    { jobId: `dispatch-${orderId}` } // Stable ID prevents duplicates
-  );
-  
-  event.status = 'PUBLISHED';
-  await event.save();
-}
-```
+| Tool | Returns |
+|---|---|
+| `get_order_details` | Status, payment, items, recorded times |
+| `get_order_tracking` | Rider position, whether it is stale, ETA |
+| `get_dispatch_status` | Search progress, number of expired offers |
+| `classify_delay_reason` | Reason code and evidence |
 
-**Why Stable Job ID?**
-- If publisher crashes after enqueue but before marking published, retry won't create duplicate job
+- The tools take no arguments and are fixed to the checked order, so no question can reach another.
+- Customer ids, addresses and tokens are never sent to the provider.
+- A reply that used no tool, failed, timed out or was refused is dropped. The customer gets fixed
+  sentences filled from the same tools, marked `recorded_data`.
+- The response lists the tools used and the delay evidence.
 
-### 3. Worker Dispatch
+The model can still word a fact badly. The structured `delay` field never comes from the model.
 
-#### Step 1: Validate Order
-```typescript
-const order = await Order.findById(orderId);
+**Delay reasons** are rules over recorded data: `AWAITING_PAYMENT`, `RESTAURANT_PREPARATION_DELAY`
+(20 minutes after acceptance), `RIDER_SEARCH_DELAY`, `WAITING_FOR_PICKUP`, `RIDER_EN_ROUTE`,
+`LOCATION_STALE`, `NO_DELAY_OBSERVED`, `ORDER_CLOSED`, `INSUFFICIENT_DATA`. Traffic is never named,
+because there is no traffic data.
 
-if (order.status !== READY_FOR_DISPATCH || order.assignedRiderId) {
-  return; // Already assigned - idempotent
-}
-```
+The provider and model are set by `SUPPORT_AI_PROVIDER` and `SUPPORT_AI_MODEL`.
 
-#### Step 2: Find Candidates
-```typescript
-const freshnessCutoff = new Date(Date.now() - LOCATION_TTL_MS);
+## Data model
 
-const candidates = await Rider.find({
-  location: {
-    $near: {
-      $geometry: { type: 'Point', coordinates: [lng, lat] },
-      $maxDistance: radiusMeters
-    }
-  },
-  isOnline: true,
-  lastPingAt: { $gte: freshnessCutoff },
-  availableCapacityUnits: { $gte: order.capacityUnits }
-}).limit(MAX_CANDIDATES);
-```
-
-**GeoJSON Coordinate Order:** `[longitude, latitude]` ⚠️
-
-#### Step 3: Atomic Reservation
-
-```typescript
-session.startTransaction();
-
-// CRITICAL: Conditional atomic decrement
-const result = await Rider.updateOne(
-  {
-    _id: candidate._id,
-    isOnline: true,
-    lastPingAt: { $gte: freshnessCutoff },
-    availableCapacityUnits: { $gte: order.capacityUnits }
-  },
-  { $inc: { availableCapacityUnits: -order.capacityUnits } },
-  { session }
-);
-
-if (result.matchedCount === 0) {
-  await session.abortTransaction();
-  continue; // Try next candidate
-}
-
-await Assignment.create([{
-  orderId: order._id,
-  riderId: candidate._id,
-  reservedUnits: order.capacityUnits
-}], { session });
-
-// Conditional too: the order may have been cancelled since it was loaded
-const updated = await Order.updateOne(
-  { _id: order._id, status: READY_FOR_DISPATCH },
-  { status: ASSIGNED, assignedRiderId: candidate._id },
-  { session }
-);
-if (updated.matchedCount === 0) {
-  await session.abortTransaction();
-  return; // No longer dispatchable
-}
-
-await session.commitTransaction();
-```
-
-**Why Conditional Update?**
-- Two workers read same rider as available
-- Both try to reserve capacity
-- Only one `updateOne` matches the conditions
-- Other worker's `matchedCount === 0`, tries next rider
-
-### No Rider Available
-The job is re-delayed with exponential backoff (capped at 30 seconds) until the order is assigned or cancelled. The search radius doubles on each attempt, from `DISPATCH_INITIAL_RADIUS_METERS` up to `DISPATCH_MAX_RADIUS_METERS`.
-
-### Lost Queue Jobs
-Redis can lose jobs after the outbox event was marked published. Once a minute the publisher queues every order that has waited longer than a minute again. The stable job id makes this a no-op when the job still exists.
-
-### Capacity Release
-Delivery and cancellation update the order, the assignment and the rider's capacity in one transaction. Only the first valid transition succeeds, so capacity is released exactly once.
-
-## Concurrency Invariants
-
-### Duplicate Assignment Prevention
-
-**Layers:**
-1. **Queue**: Stable jobId reduces duplicate enqueue
-2. **Worker**: Check order state before assignment
-3. **Database**: Unique index on `assignments.orderId` is final guard
-4. **Transaction**: Assignment + order + rider commit together
-
-**Scenario:**
-- 100 concurrent workers process same order
-- All pass state check
-- All try to insert assignment
-- Unique index allows only one insert
-- 99 get duplicate key error
-- Error handler re-reads assignment, returns success
-
-### Capacity Safety
-
-**Scenario:**
-- Rider has 3 units available
-- Order A needs 2 units
-- Order B needs 2 units
-- Both workers select this rider
-
-**Without Conditional Update:**
-```typescript
-const rider = await Rider.findById(id);
-if (rider.availableCapacityUnits >= 2) {
-  rider.availableCapacityUnits -= 2;
-  await rider.save();
-}
-```
-❌ **Result**: Both workers read 3, both subtract 2, final value = 1 (should be -1 or one rejection)
-
-**With Conditional Update:**
-```typescript
-const result = await Rider.updateOne(
-  { _id: id, availableCapacityUnits: { $gte: 2 } },
-  { $inc: { availableCapacityUnits: -2 } }
-);
-if (result.matchedCount === 0) { /* retry */ }
-```
-✅ **Result**: One worker succeeds (3→1), other matchedCount=0 (1 < 2)
-
-## GPS Location Handling
-
-### Freshness Policy
-- Rider must ping within last 15 seconds to be eligible
-- Clock skew tolerance: 30 seconds
-- Future timestamps beyond tolerance rejected
-
-### Out-of-Order Handling
-```typescript
-if (deviceTimestamp < rider.lastPingAt) {
-  return; // Silent ignore, don't overwrite newer location
-}
-
-rider.location = newLocation;
-rider.lastPingAt = deviceTimestamp;
-await rider.save();
-```
-
-## Real-Time Tracking
-
-### Authentication
-```typescript
-io.use(async (socket, next) => {
-  const token = socket.handshake.auth.token;
-  const decoded = jwt.verify(token, JWT_SECRET);
-  socket.user = decoded;
-  next();
-});
-```
-
-### Authorization
-```typescript
-socket.on('track-order', async (orderId) => {
-  const order = await Order.findById(orderId);
-  if (order.customerId !== socket.user.userId) {
-    socket.emit('error', { message: 'Forbidden' });
-    return;
-  }
-  await socket.join(`order:${orderId}`);
-});
-```
-
-### Broadcast
-The worker runs in a different process from the sockets, so events are published to a Redis channel. Every API process subscribes and forwards them to its own clients.
-
-```typescript
-// After rider location update:
-io.to(`order:${orderId}`).emit('rider.location.updated', {
-  orderId,
-  location: { lat, lng },
-  etaMinutes
-});
-```
-
-## ETA Calculation
-
-```typescript
-distanceKm = haversine(riderLat, riderLng, destLat, destLng);
-etaMinutes = ceil((distanceKm / ASSUMED_SPEED_KMPH) * 60) + BUFFER_MINUTES;
-etaMinutes = max(etaMinutes, MIN_ETA);
-```
-
-**Limitations:**
-- Uses straight-line distance, not road routing
-- Constant speed assumption
-- No traffic consideration
-
-**Improvements:**
-- Integrate Google Maps Distance Matrix API
-- Apply real-time traffic multipliers
+| Collection | Key indexes | Why |
+|---|---|---|
+| `orders` | status + createdAt; rider + status | Recovery sweep; notifying a rider's orders |
+| `riders` | `2dsphere` on location | Nearest-rider search |
+| `restaurants` | | Pickup position |
+| `offers` | **unique order while `PENDING`**; rider + status + expiry; status + expiry | One live offer; a rider's offers; expiry |
+| `assignments` | **unique order** | One rider per order |
+| `paymentevents` | **unique event id** | Replays |
+| `idempotencyrecords` | **unique customer + key**; expires after 24 hours | Duplicate orders |
+| `outboxevents` | status + createdAt | Publishing |
+| `dispatchattempts` | order + attempt | Why each search ended as it did |
 
 ## Security
 
-### Authentication
-- JWT with issuer/audience validation
-- 24-hour expiry
-- Tokens signed with 32+ char secret
+- Tokens carry the user and role, and are checked for signature, issuer, audience and expiry.
+- Identity always comes from the token. A path naming another rider returns 403.
+- Requests are validated by schema and unknown fields are dropped.
+- Rate limits are per token, so many riders can share one network.
+- Unexpected errors return a generic message; details stay in the logs.
+- The database accepts connections only from Render's address ranges.
+- The evaluation hook and demo hand out tokens for test users to anyone. That is their purpose, so
+  both are off unless switched on, and neither can create an admin.
 
-### Authorization
-- Role-based: customer/rider/restaurant/admin
-- Object-level: customer can only see own orders
-- WebSocket room authorization before join
+## Trade-offs and scaling
 
-### Rate Limiting
-- Global: 100 req/min per IP
-- Location ping: 5 per 10 seconds per rider
+| Choice | Gain | Cost |
+|---|---|---|
+| Modular monolith | One deployment, simple transactions | Modules scale together within a process |
+| Transactions for offers | Clear guarantees | Retries when many orders want the same rider |
+| Polling outbox every second | No lost events, simple | Up to a second of delay |
+| Full state per tracking event | Reconnect is trivial | More bytes and one read per change |
+| One offer at a time | Fair, no revoked offers | A silent rider costs 30 seconds |
 
-### Input Validation
-- Zod schemas at API boundary
-- Longitude: [-180, 180]
-- Latitude: [-90, 90]
-- Capacity: [1, 10]
-
-## Failure Modes & Handling
-
-| Failure | Impact | Mitigation |
-|---------|--------|------------|
-| Redis down after order commit | Dispatch event not queued | Outbox retries |
-| Worker crashes mid-transaction | Partial writes | Transaction rollback |
-| Worker crashes after commit | Notification lost | Idempotent retry, durable outbox |
-| All riders offline | No assignment | Return "no riders", retry policy |
-| Duplicate requests | Race condition | Unique index + idempotent checks |
-| Stale GPS | Bad distance calc | Freshness check in eligibility |
-
-## Scaling Considerations
-
-### Horizontal Scaling
-- API: Stateless, scale by adding instances
-- Worker: BullMQ concurrency * instance count
-- WebSocket: Need sticky sessions or Redis adapter
-
-### Database
-- Indexes cover all hot queries
-- Transactions require replica set
-- Read replicas for GET queries
-
-### Queue
-- Partition by order region if needed
-- Monitor queue depth and lag
-
-### Bottlenecks
-- Geo query performance: index scan + distance sort
-- Transaction overhead: keep transactions short
-- Capacity reservation contention: bounded by rider count
-
-## Monitoring & Observability
-
-### Metrics (Recommended)
-- `dispatch_queue_wait_ms`: Time from enqueue to worker start
-- `dispatch_duration_ms`: Rider selection + reservation time
-- `dispatch_no_rider_total`: Orders without eligible riders
-- `assignment_conflict_total`: Duplicate key errors
-- `rider_location_age_seconds`: GPS freshness
-
-### Logs
-- Structured JSON logs
-- Correlation IDs: orderId, jobId, eventId
-- No secrets in logs
-
-### Health Checks
-- `/health/live`: Process alive
-- `/health/ready`: MongoDB + Redis connectivity
-
-## Deployment
-
-### Process Topology
-1. **API + WebSocket**: Express + Socket.IO
-2. **Worker**: BullMQ worker
-3. **Publisher**: Outbox publisher
-
-### Environment
-- Managed MongoDB (Atlas) with replica set
-- Managed Redis (Upstash/Redis Cloud)
-- Always-on hosting (Render/Railway)
-
-### Database Requirements
-- MongoDB 6+ with replica set
-- Transactions enabled
-- Indexes created before launch
-
-## Testing Strategy
-
-### Unit Tests
-- ETA calculation
-- Haversine distance
-- State transitions
-- Validation schemas
-
-### Integration Tests
-- API routes with real DB
-- Worker with test queue
-- Outbox publisher
-
-### Concurrency Tests
-1. **Same order 100 times**: Expect exactly 1 assignment
-2. **Two orders, one rider, final capacity**: Expect no overbooking
-
-### Load Tests
-- 50k orders/day ≈ 0.6 orders/second average, ~6 req/s peak
-- Not yet tested at scale
-
-## Trade-Offs
-
-| Decision | Benefit | Cost |
-|----------|---------|------|
-| MongoDB transactions | Consistency guarantees | Requires replica set, some overhead |
-| Outbox pattern | Reliable event publication | Extra collection, polling overhead |
-| Straight-line ETA | Simple, no external dependency | Less accurate than road routing |
-| Conditional update | Prevents overbooking | Contention on popular riders |
-| Unique index | Database-level guarantee | Insert errors need handling |
-
-## Future Improvements
-
-1. **Route-based ETA**: Integrate real routing API
-2. **Dispatch Timeout**: Escalate orders that wait too long for a rider
-3. **Load Balancing**: Consider rider current load, not just capacity
-4. **Metrics Dashboard**: Prometheus + Grafana
-5. **Chaos Testing**: Simulate network partitions, process crashes
-6. **Multi-Region**: Partition by geography
+50,000 orders a day averages 0.6 per second; meal peaks are several times that. The queue absorbs
+bursts, and more workers or API processes can be added because all state is in MongoDB and Redis. The
+first limits would be rider pings and tracking reads, not dispatch.

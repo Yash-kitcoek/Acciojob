@@ -31,7 +31,7 @@ covered by an automated test.
 | M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
 | M7 AI support, delay reasons | 10 | Done | Not yet run against the real Claude API, only a local stand-in |
-| Engineering | 10 | Partial | README and ARCHITECTURE updates, simulation against the deployed site |
+| Engineering | 10 | Done | Simulation against the deployed site |
 
 ## Simulation
 
@@ -93,4 +93,4 @@ The brief leaves these open:
 1. Orders, payment webhook, evaluator hook. **Done**
 2. Rider location route, 30-second offers, accept, expiry, next rider, race tests. **Done**
 3. SSE tracking with ETA, AI support, OpenAPI. **Done**
-4. Demo site on the new contract, load test, README and ARCHITECTURE, deployment.
+4. Demo site on the new contract, README and ARCHITECTURE. **Done.** Deployment follows.

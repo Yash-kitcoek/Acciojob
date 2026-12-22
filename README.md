@@ -1,323 +1,169 @@
-# Tomato Live Backend
+# Tomato Live
 
-Backend order dispatch and live tracking system for food delivery platform.
+Backend for a food delivery service handling 50,000 orders a day in one city. When food is ready,
+the nearest available rider is offered the order and has 30 seconds to accept. No order goes to two
+riders, no rider carries more than they can, and customers follow the delivery live.
 
-## 🎯 Problem Statement
+- **Live site**: https://tomato-live-dispatch.onrender.com
+- **API docs**: https://tomato-live-dispatch.onrender.com/docs
+- **Design**: [ARCHITECTURE.md](./ARCHITECTURE.md)
+- **Requirements and status**: [SPEC.md](./SPEC.md)
 
-Tomato Live serves 50,000 orders per day. When an order is ready, the system must assign the nearest free rider within seconds. It must prevent duplicate assignment, enforce rider carrying capacity, ingest rider location pings every five seconds, and let customers see live rider movement with an ETA.
+On the site you play every part: place an order, pay, mark it ready, accept it as the rider or let
+the offer time out, and follow the delivery. No login is needed. On the free hosting plan, the first
+visit after 15 idle minutes takes about a minute.
 
-## 🖥️ Live Demo
+## Features
 
-**https://tomato-live-dispatch.onrender.com** (on a free plan: the first visit after 15 idle minutes takes about a minute)
+| Feature | Status |
+|---|---|
+| JWT auth, roles, object-level ownership, one error format | Implemented, tested |
+| Order state machine and `Idempotency-Key` | Implemented, tested |
+| Signed payment webhook, replay-safe | Implemented, tested |
+| Rider location, offline after 60 seconds | Implemented, tested |
+| Queue-driven dispatch with 30-second offers | Implemented, tested |
+| Live tracking (SSE) with ETA | Implemented, tested |
+| Delay classification | Implemented, tested |
+| AI support grounded in order data | Implemented; tested against a local stand-in for the Claude API |
+| OpenAPI at `/docs`, evaluation hook, simulator | Implemented, tested |
+| Route batching, surge-aware assignment | Not implemented |
 
-The site is a working client for the public API: place an order, see why each nearby rider can or cannot take it, watch the delivery move on the map, and run the concurrency tests from the browser. Each visitor gets separate riders in a separate city.
+## API
 
-Run it locally, with Docker running:
+| Route | Who |
+|---|---|
+| `POST /api/orders` (header `Idempotency-Key`) | Customer |
+| `GET /api/orders/:id` | The order's customer, restaurant, rider |
+| `POST /api/orders/:id/status` | Depends on the change, see [ARCHITECTURE.md](./ARCHITECTURE.md#order-lifecycle) |
+| `GET /api/orders/:id/track` (Server-Sent Events) | The order's customer, restaurant, rider |
+| `POST /api/riders/:id/location` | That rider |
+| `GET /api/riders/:id/offers` | That rider |
+| `POST /api/riders/:id/offers/:offerId/accept` | That rider |
+| `POST /api/payments/webhook` (header `X-Signature`) | Payment provider |
+| `POST /api/support/ask` | Anyone who may see the order |
+| `POST /api/eval/actors` | Open, only when `ENABLE_EVAL_ACTORS=true` |
+| `GET /docs` | Open |
+
+An admin may use every order and rider route. Bodies and responses are in `/docs`. Errors always
+look like `{ "error": { "message": "...", "code": "..." } }`.
+
+### Try it
+
+Test users come from the evaluation hook, which returns ids and tokens:
 
 ```bash
-docker compose up -d
-npm install && npm run build
-node --env-file=.env.demo dist/all.js   # http://localhost:4100
+BASE=http://localhost:4000
+curl -s -X POST $BASE/api/eval/actors -H 'Content-Type: application/json' -d '{
+  "riders": 10, "restaurants": 2, "customers": 5,
+  "near": { "lat": 18.5204, "lng": 73.8567 }, "rider_capacity": 2 }'
 ```
 
-## ✅ Features Implemented
+Place an order with a customer token. Prices are integer paise and the server adds up the total:
 
-| Feature | Status | Tested |
-|---------|--------|--------|
-| Order APIs and lifecycle | ✅ Implemented | ✅ Yes |
-| Async dispatch with queue | ✅ Implemented | ✅ Yes |
-| Nearest eligible rider selection | ✅ Implemented | ✅ Yes |
-| No duplicate assignment | ✅ Implemented | ✅ Yes |
-| Atomic capacity reservation | ✅ Implemented | ✅ Yes |
-| GPS location ingestion | ✅ Implemented | ✅ Yes |
-| Stale location handling | ✅ Implemented | ✅ Yes |
-| Real-time tracking (WebSocket) | ✅ Implemented | ✅ Yes |
-| ETA calculation | ✅ Implemented | ✅ Yes |
-| Outbox pattern | ✅ Implemented | ✅ Yes |
-| Concurrency safety | ✅ Implemented | ✅ Yes |
-
-## 🏗️ Architecture
-
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for detailed system design.
-
-**Key Design Decisions:**
-
-1. **Outbox Pattern**: Order state and dispatch event committed in one transaction to prevent lost events
-2. **Atomic Capacity Reservation**: Conditional MongoDB update ensures rider capacity never negative
-3. **Unique Assignment Index**: Database-level guarantee prevents duplicate assignments
-4. **Geospatial Queries**: 2dsphere index for efficient nearest-rider search
-5. **Idempotent Workers**: Safe retry of failed dispatch attempts
-
-## 🛠️ Tech Stack
-
-- **Runtime**: Node.js 20+ with TypeScript
-- **Framework**: Express.js
-- **Database**: MongoDB (requires replica set for transactions)
-- **Queue**: BullMQ + Redis
-- **Real-time**: Socket.IO
-- **Validation**: Zod
-- **Testing**: Vitest + Supertest
-
-## 📦 Prerequisites
-
-- Node.js 20+
-- MongoDB 6+ (configured as replica set)
-- Redis 7+
-
-## 🚀 Local Setup
-
-1. **Clone repository**
 ```bash
-git clone https://github.com/Yash-kitcoek/Acciojob.git
-cd Acciojob
+curl -s -X POST $BASE/api/orders -H "Authorization: Bearer $CUSTOMER" \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: order-1' -d '{
+  "restaurant_id": "'$RESTAURANT_ID'",
+  "items": [{ "name": "Paneer thali", "quantity": 2, "price": 24900 }],
+  "delivery_location": { "lat": 18.53, "lng": 73.87 } }'
 ```
 
-2. **Install dependencies**
+Pay with a signed webhook. The signature is HMAC-SHA256 of `<t>.<raw body>`:
+
 ```bash
+BODY='{"id":"evt-1","type":"payment.succeeded","data":{"order_id":"'$ORDER_ID'","amount":49800}}'
+T=$(date +%s)
+SIG=$(printf '%s.%s' "$T" "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | sed 's/^.* //')
+curl -s -X POST $BASE/api/payments/webhook -H 'Content-Type: application/json' \
+  -H "X-Signature: t=$T,v1=$SIG" -d "$BODY"
+```
+
+Follow it live, then mark it ready with the restaurant token:
+
+```bash
+curl -N $BASE/api/orders/$ORDER_ID/track -H "Authorization: Bearer $CUSTOMER"
+curl -s -X POST $BASE/api/orders/$ORDER_ID/status -H "Authorization: Bearer $RESTAURANT" \
+  -H 'Content-Type: application/json' -d '{ "status": "READY" }'
+```
+
+## Run it locally
+
+Needs Node.js 20 or later and Docker, which provides MongoDB as a replica set (required for
+transactions) and Redis.
+
+```bash
+git clone https://github.com/Yash-kitcoek/Acciojob.git && cd Acciojob
 npm install
+docker compose up -d
+cp .env.example .env     # then set JWT_SECRET and PAYMENT_WEBHOOK_SECRET
 ```
 
-3. **Configure environment**
+Run the three processes in separate terminals: `npm run dev:api`, `npm run dev:worker` and
+`npm run dev:publisher`. Or run all of them with the demo site on http://localhost:4100:
+
 ```bash
-cp .env.example .env
+npm run build && node --env-file=.env.demo dist/all.js
 ```
 
-Edit `.env` with your MongoDB and Redis URLs. **Important**: MongoDB must be running as a replica set for transactions to work.
+[.env.example](./.env.example) lists every setting with placeholders. The important ones:
 
-4. **Set up local MongoDB replica set** (if needed)
-```bash
-# Start MongoDB with replica set
-mongod --replSet rs0 --port 27017 --dbpath /data/db
+| Variable | Meaning |
+|---|---|
+| `PAYMENT_WEBHOOK_SECRET` | Signs payment webhooks. The app does not start without it |
+| `ENABLE_EVAL_ACTORS` | `true` turns on `POST /api/eval/actors`, which hands out tokens |
+| `DEMO_MODE` | `true` serves the site and `/api/demo` |
+| `ANTHROPIC_API_KEY` | Optional. Without it, support answers are built from recorded data only |
+| `LOCATION_TTL_SECONDS`, `OFFER_TTL_SECONDS` | 60 and 30, as the brief requires |
 
-# In mongo shell, initialize replica set
-mongosh
-rs.initiate()
-```
+`npm run db:seed` replaces the riders, restaurants and orders in your local database with fixed demo
+data, and `npm run generate-tokens` prints matching tokens, including an admin. Only this script
+creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md).
 
-5. **Create indexes**
-```bash
-npm run db:indexes
-```
-
-6. **Seed demo data**
-```bash
-npm run db:seed
-```
-
-7. **Run all processes**
-
-Terminal 1 - API Server:
-```bash
-npm run dev:api
-```
-
-Terminal 2 - Worker:
-```bash
-npm run dev:worker
-```
-
-Terminal 3 - Outbox Publisher:
-```bash
-npm run dev:publisher
-```
-
-API available at: http://localhost:4000
-
-## 🧪 Testing
+## Tests
 
 ```bash
-# Run all tests
 npm test
-
-# Watch mode
-npm run test:watch
-
-# Concurrency tests only
-npm run test:concurrency
 ```
 
-Last run, 22 December 2026, against MongoDB 6 (replica set) and Redis 7 in Docker: **20 of 20 passed**. The suite includes 100 simultaneous dispatches of one order (1 assignment saved), two orders competing for one rider's last space (1 assigned), and cancel racing with dispatch.
+Last full run, 22 December 2026, against MongoDB 6 and Redis 7 in Docker: **78 of 78 passed** in 18 seconds.
 
-**Load test** (`npm run test:load`), same day, on one laptop with one worker process:
+They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
+instant, cancel against accept, 20 deliveries of one payment, and 20 identical order requests.
 
-| Orders | Rate | Assigned | Wait from ready to assigned |
-|---|---|---|---|
-| 300 | 20 per second | 300 | p50 0.59 s, p95 0.96 s, max 1.02 s |
+### Simulation
 
-**Live site check**, 22 December 2026: an order was assigned 1.9 s after it was marked ready and tracked to delivery; an order with no available rider was assigned 2.8 s after one came online; both race tests passed.
+`npm run simulate -- [orders] [riders] [seconds]` plays a rush hour over the public API and checks
+from the outside that nothing is assigned twice. Riders accept every offer twice at once and ignore
+about 3% of offers. For the simulator the brief suggests, run it with `200 100`.
 
-50,000 orders a day averages 0.6 per second. This short local run does not prove a full day of production traffic.
+Run on 22 December 2026 with 300 orders and 100 riders with 2 slots each, on one laptop with one
+process of each kind:
 
-## 📡 API Documentation
+| Measure | Result |
+|---|---|
+| Time to place all orders | 47 s (the brief allows 120 s) |
+| Delivered | 300 of 300 |
+| Orders given to two riders | 0 |
+| Riders over capacity | 0 |
+| Slots left reserved | 0 |
+| Ready to accepted | p50 1.2 s, p95 1.9 s, max 31.7 s (an ignored offer) |
 
-### Authentication
-
-All API endpoints (except health) require a JWT token:
-
-```
-Authorization: Bearer <token>
-```
-
-Create tokens for the seeded data with `npm run generate-tokens`. See [API_DOCS.md](./API_DOCS.md) for every route, role and payload.
-
-### Endpoints
-
-#### Health Check
-```http
-GET /health/ready
-```
-
-#### Create Order (Customer)
-```http
-POST /api/orders
-Content-Type: application/json
-
-{
-  "restaurantLocation": {
-    "type": "Point",
-    "coordinates": [73.8567, 18.5204]
-  },
-  "deliveryLocation": {
-    "type": "Point",
-    "coordinates": [73.8700, 18.5300]
-  },
-  "capacityUnits": 2
-}
-```
-
-#### Mark Order Ready (Restaurant)
-```http
-POST /api/orders/:orderId/ready
-```
-
-Response: `202 Accepted` - dispatch queued
-
-#### Pick Up / Deliver (Assigned Rider)
-```http
-POST /api/orders/:orderId/pickup
-POST /api/orders/:orderId/deliver
-```
-
-#### Cancel Before Pickup (Owning Customer)
-```http
-POST /api/orders/:orderId/cancel
-```
-
-Delivering or cancelling releases the rider's reserved capacity. An invalid transition returns `409 Conflict`.
-
-#### Rider Location Ping
-```http
-POST /api/riders/me/location
-Content-Type: application/json
-
-{
-  "latitude": 18.5204,
-  "longitude": 73.8567,
-  "recordedAt": "2024-12-21T10:30:05.000Z"
-}
-```
-
-#### Get Tracking Snapshot
-```http
-GET /api/tracking/:orderId
-```
-
-### WebSocket Events
-
-Connect to `ws://localhost:4000` with authentication:
-
-```javascript
-const socket = io('http://localhost:4000', {
-  auth: { token: 'your-jwt-token' }
-});
-
-// Subscribe to order tracking
-socket.emit('track-order', 'orderId');
-
-// Listen for updates
-socket.on('rider.location.updated', (data) => {
-  console.log(data); // { orderId, location: { lat, lng }, recordedAt, orderStatus, etaMinutes }
-});
-socket.on('order.status.updated', (data) => {
-  console.log(data); // { orderId, status }
-});
-```
-
-## 🔒 Security
-
-- JWT authentication with issuer/audience validation
-- Role-based access control (customer/rider/restaurant/admin)
-- Object-level authorization (customers can only see their own orders)
-- Rate limiting (100 req/min globally, 5 pings/10sec per rider)
-- CORS restricted to known origins
-- Helmet security headers
-- Input validation with Zod schemas
-
-## 📊 Deployment
-
-**Live URL**: https://tomato-live-dispatch.onrender.com (Render, Singapore; MongoDB Atlas, Mumbai)
-
-See [DEPLOY_NOW.md](./DEPLOY_NOW.md). `render.yaml` defines the web service and queue; the database is MongoDB Atlas.
-
-## 🧮 Concurrency Guarantees
-
-**Duplicate Assignment Prevention**:
-1. Worker checks order state before assignment
-2. Unique index on `assignments.orderId`
-3. Transaction ensures atomic commit
-4. Duplicate key errors treated as idempotent success
-
-**Capacity Safety**:
-```javascript
-// Conditional atomic decrement
-await Rider.updateOne(
-  {
-    _id: riderId,
-    isOnline: true,
-    lastPingAt: { $gte: freshnessCutoff },
-    availableCapacityUnits: { $gte: required }
-  },
-  { $inc: { availableCapacityUnits: -required } }
-)
-```
-
-If `matchedCount === 0`, rider no longer eligible - try next candidate.
-
-## 🤖 AI Usage Log
+## AI usage log
 
 | Date | Tool | Task | Verification | Outcome |
-|------|------|------|--------------|---------|
-| 21-Dec-24 | Kiro AI | End-to-end implementation scaffold | Reviewed all code, checked MongoDB transactions, verified concurrency logic | Accepted with manual review |
-| 21-Dec-24 | Kiro AI | Geospatial query implementation | Verified GeoJSON format, tested 2dsphere index | Accepted |
-| 21-Dec-24 | Kiro AI | Atomic assignment transaction | Traced through conditional update logic, wrote concurrent test | Accepted after adding comments |
-| 22-Dec-26 | Claude Code | Dispatch retry, order lifecycle, live tracking events, config fixes, tests | 16 automated tests against real MongoDB and Redis; smoke test of API, worker and publisher together | Pending author review |
-| 22-Dec-26 | Claude Code | Demo website and API, order access rules, recovery of lost queue jobs, load test, Render blueprint, API docs | 20 automated tests, full order flow in a browser, local load test | Pending author review |
+|---|---|---|---|---|
+| 21 Dec 2026 | Kiro AI | First scaffold, geospatial query, assignment transaction | See commit `foundation built` | Mostly replaced later |
+| 22 Dec 2026 | Claude Code | Dispatch retry, order lifecycle, tracking, demo site, deployment | Automated tests, browser and live checks | Pending author review |
+| 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
-## 📝 Known Limitations
+## Known limitations
 
-1. **ETA**: Uses straight-line Haversine distance, not road routing
-2. **Waiting orders**: An order with no rider nearby is retried at least every 30 seconds until assigned or cancelled; there is no timeout
-3. **Metrics**: Basic logging only; production would need Prometheus/Grafana
-4. **Load Testing**: Only a short local burst, not a sustained production-size run
-5. **Restaurant ownership**: Orders do not record a restaurant, so any restaurant token can mark any order ready
-6. **Sign-in**: There is no login endpoint; tokens come from the demo session or the token script
+- The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
+- Item prices come from the request, because the brief defines no menu.
+- Riders learn about offers by asking; there is no push notification.
+- The simulation is a short burst, not a sustained 50,000-order day.
+- There is no login; tokens come from the evaluation hook, the demo site or the token script.
 
-## 🎓 What I Learned
+## Author
 
-- MongoDB transactions require replica sets even in local development
-- Conditional atomic updates are critical for preventing race conditions
-- Outbox pattern solves dual-write problem elegantly
-- WebSocket authentication needs special handling vs REST
-- BullMQ provides at-least-once semantics, not exactly-once
-
-## 📄 License
-
-MIT
-
-## 👤 Author
-
-Yash, [@Yash-kitcoek](https://github.com/Yash-kitcoek)
-
-## 🙏 Acknowledgments
-
-Built for India AI Open - Round 2 Backend Challenge
+Yash, [@Yash-kitcoek](https://github.com/Yash-kitcoek). Built for India AI Open, Round 2, Backend.
