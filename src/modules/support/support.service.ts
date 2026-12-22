@@ -11,8 +11,19 @@ import { createSupportTools, describeTools, SupportTool } from './support.tools'
 /** Answers a question using the tools. Add a provider by adding a function here. */
 type Provider = (question: string, tools: SupportTool[]) => Promise<string>;
 
+// shortcut: counted per process and reset by a restart, use Redis when running several API processes
+const usage = { day: '', count: 0 };
+
+/** Test tokens are public on the demo site, so a daily limit bounds what strangers can spend. */
+function withinDailyLimit(): boolean {
+  const day = new Date().toISOString().slice(0, 10);
+  if (usage.day !== day) Object.assign(usage, { day, count: 0 });
+  return usage.count++ < env.SUPPORT_AI_DAILY_LIMIT;
+}
+
 function getProvider(): Provider | null {
-  return env.SUPPORT_AI_PROVIDER === 'anthropic' && env.ANTHROPIC_API_KEY ? askClaude : null;
+  if (env.SUPPORT_AI_PROVIDER !== 'anthropic' || !env.ANTHROPIC_API_KEY) return null;
+  return withinDailyLimit() ? askClaude : null;
 }
 
 const STATUS_TEXT: Record<string, string> = {

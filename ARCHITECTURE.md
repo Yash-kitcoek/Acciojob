@@ -185,7 +185,8 @@ The model can still word a fact badly. The structured `delay` field never comes 
 `LOCATION_STALE`, `NO_DELAY_OBSERVED`, `ORDER_CLOSED`, `INSUFFICIENT_DATA`. Traffic is never named,
 because there is no traffic data.
 
-The provider and model are set by `SUPPORT_AI_PROVIDER` and `SUPPORT_AI_MODEL`.
+The provider and model are set by `SUPPORT_AI_PROVIDER` and `SUPPORT_AI_MODEL`. At most
+`SUPPORT_AI_DAILY_LIMIT` questions a day (200) go to the AI, because test tokens are public.
 
 ## Data model
 

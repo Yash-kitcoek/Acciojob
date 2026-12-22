@@ -135,6 +135,15 @@ describe('Support with Claude', () => {
     expect(requests[0].thread).toBeUndefined();
   });
 
+  it('stops calling Claude after the daily limit', async () => {
+    const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
+    const limit = env.SUPPORT_AI_DAILY_LIMIT;
+    env.SUPPORT_AI_DAILY_LIMIT = 0;
+    const { status, body } = await ask(order.id, 'Where is my order?');
+    env.SUPPORT_AI_DAILY_LIMIT = limit;
+    expect([status, body.source, requests.length]).toEqual([200, 'recorded_data', 0]);
+  });
+
   it('falls back to recorded data when Claude fails, refuses or looks nothing up', async () => {
     const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
     const expected = 'The restaurant has your order and is preparing it.';

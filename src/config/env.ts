@@ -32,6 +32,7 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.string().transform(Number).default('60000'),
   SUPPORT_AI_PROVIDER: z.enum(['anthropic', 'none']).default('anthropic'),
   SUPPORT_AI_MODEL: z.string().default('claude-opus-5-6'),
+  SUPPORT_AI_DAILY_LIMIT: z.string().transform(Number).default('200'),
   SUPPORT_AI_TIMEOUT_SECONDS: z.string().transform(Number).default('25'),
   ANTHROPIC_API_KEY: z.string().optional(),
   PREPARATION_THRESHOLD_MINUTES: z.string().transform(Number).default('20'),

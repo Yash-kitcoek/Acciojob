@@ -125,7 +125,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 22 December 2026, against MongoDB 6 and Redis 7 in Docker: **79 of 79 passed** in 21 seconds.
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **80 of 80 passed** in 23 seconds.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
 instant, cancel against accept, 20 deliveries of one payment, and 20 identical order requests.
