@@ -1,12 +1,18 @@
-import { DispatchStatus, OfferStatus } from '../../shared/types';
+import { DispatchStatus, OfferStatus, OrderStatus } from '../../shared/types';
 import { Offer } from '../dispatch/offer.model';
 import { auditService } from '../dispatch/audit.service';
 import { orderService } from '../orders/order.service';
 import { trackingService } from '../tracking/tracking.service';
 import { classifyDelay } from './delay';
 
+export type ToolName =
+  | 'get_order_details'
+  | 'get_order_tracking'
+  | 'get_dispatch_status'
+  | 'classify_delay_reason';
+
 export interface SupportTool {
-  name: string;
+  name: ToolName;
   description: string;
   run: () => Promise<object>;
 }
@@ -29,7 +35,22 @@ export function createSupportTools(orderId: string) {
     };
   };
   
-  const getOrderTracking = () => trackingService.getSnapshot(orderId);
+  /** Distances and ages instead of coordinates, which the AI provider has no need to see. */
+  const getOrderTracking = async () => {
+    const [order, { rider, eta_minutes }] = await Promise.all([
+      orderService.getOrder(orderId),
+      trackingService.getSnapshot(orderId),
+    ]);
+    const nextStop = order.status === OrderStatus.READY ? order.restaurantLocation : order.deliveryLocation;
+    return {
+      rider_assigned: Boolean(rider),
+      location_is_stale: rider?.is_stale ?? null,
+      location_age_minutes: rider && Math.round((Date.now() - rider.recorded_at.getTime()) / 60000),
+      distance_km:
+        rider && Number(trackingService.distanceKm([rider.lng, rider.lat], nextStop.coordinates).toFixed(1)),
+      eta_minutes,
+    };
+  };
   
   const getDispatchStatus = async () => {
     const [order, expiredOffers, decisions] = await Promise.all([
@@ -53,7 +74,7 @@ export function createSupportTools(orderId: string) {
   const classifyDelayReason = async () => {
     const [order, tracking, dispatch] = await Promise.all([
       orderService.getOrder(orderId),
-      getOrderTracking(),
+      trackingService.getSnapshot(orderId),
       getDispatchStatus(),
     ]);
     return classifyDelay({
@@ -67,11 +88,25 @@ export function createSupportTools(orderId: string) {
     });
   };
   
-  return { getOrderDetails, getOrderTracking, getDispatchStatus, classifyDelayReason };
+  const readAll = async () => {
+    const [details, tracking, dispatch, delay] = await Promise.all([
+      getOrderDetails(),
+      getOrderTracking(),
+      getDispatchStatus(),
+      classifyDelayReason(),
+    ]);
+    return { details, tracking, dispatch, delay };
+  };
+  
+  return { getOrderDetails, getOrderTracking, getDispatchStatus, classifyDelayReason, readAll };
 }
 
-export function describeTools(tools: ReturnType<typeof createSupportTools>): SupportTool[] {
-  return [
+type Tools = ReturnType<typeof createSupportTools>;
+export type SupportFacts = Awaited<ReturnType<Tools['readAll']>>;
+
+/** The tools as the AI sees them. onCall hears about each one after it succeeded. */
+export function describeTools(tools: Tools, onCall: (name: ToolName) => void): SupportTool[] {
+  const described: SupportTool[] = [
     {
       name: 'get_order_details',
       description: 'Status, payment, items and recorded times of the customer\'s order.',
@@ -80,7 +115,7 @@ export function describeTools(tools: ReturnType<typeof createSupportTools>): Sup
     {
       name: 'get_order_tracking',
       description:
-        'Rider position and estimated arrival. rider is null when nobody is assigned. When is_stale is true the position is old and there is no current estimate.',
+        'How far the assigned rider is from the next stop, and the estimated arrival. When location_is_stale is true the position is old and there is no current estimate.',
       run: tools.getOrderTracking,
     },
     {
@@ -95,4 +130,12 @@ export function describeTools(tools: ReturnType<typeof createSupportTools>): Sup
       run: tools.classifyDelayReason,
     },
   ];
+  return described.map((tool) => ({
+    ...tool,
+    run: async () => {
+      const result = await tool.run();
+      onCall(tool.name);
+      return result;
+    },
+  }));
 }

@@ -1,5 +1,7 @@
 /** The public contract, served at /docs. tests/integration/docs.test.ts checks it against the routes. */
 
+import { FACTS } from '../modules/support/facts';
+
 type Schema = Record<string, unknown>;
 
 const string = { type: 'string' };
@@ -293,12 +295,13 @@ export const openapi = {
         tags: ['Support'],
         summary: 'Ask about an order',
         description:
-          'Answers come only from recorded order data, read through tools. `source` is `ai`, or `recorded_data` when no AI provider is available. `delay` is a rule-based classification for operations.',
+          'The AI looks up the order through tools and chooses which facts answer the question; the server writes the sentences from recorded data. `source` is `recorded_data` when the server had to choose by itself. `delay` is a rule-based classification for operations.',
         ...body(object({ order_id: id, question: { type: 'string', maxLength: 500, example: 'Where is my order?' } })),
         ...responses(200, 'Answer', object({
           order_id: id,
           answer: string,
           source: { type: 'string', enum: ['ai', 'recorded_data'] },
+          facts: list({ type: 'string', enum: [...FACTS] }),
           tools_called: list(string),
           delay: object({
             reason: {
