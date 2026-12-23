@@ -1,110 +1,79 @@
+/**
+ * Adds demo riders, a restaurant and an order for local use. Running it again resets those
+ * records and touches nothing else. It refuses any database that is not on this computer.
+ */
 import mongoose from 'mongoose';
-import { Rider } from '../src/modules/riders/rider.model';
-import { Restaurant } from '../src/modules/restaurants/restaurant.model';
+import { connectDatabase } from '../src/config/database';
+import { env } from '../src/config/env';
 import { Order } from '../src/modules/orders/order.model';
-import { OrderStatus } from '../src/shared/types';
+import { Restaurant } from '../src/modules/restaurants/restaurant.model';
+import { Rider } from '../src/modules/riders/rider.model';
 import { logger } from '../src/shared/logger';
-import '../src/config/env';
+import { OrderStatus } from '../src/shared/types';
 
-async function seed() {
-  try {
-    const mongoUri = process.env.MONGODB_URI;
-    if (!mongoUri) {
-      throw new Error('MONGODB_URI not set');
-    }
-    
-    await mongoose.connect(mongoUri);
-    logger.info('Connected to MongoDB');
-    
-    // Clear existing data
-    await Promise.all([
-      Rider.deleteMany({}),
-      Order.deleteMany({}),
-      Restaurant.deleteMany({}),
-    ]);
-    
-    logger.info('Cleared existing data');
-    
-    // Create demo riders
-    
-    const riders = await Rider.create([
-      {
-        _id: new mongoose.Types.ObjectId('673d4f8e1234567890abcd01'),
-        name: 'John Rider',
-        phoneNumber: '+919876543210',
-        isOnline: true,
-        location: {
-          type: 'Point',
-          coordinates: [73.8567, 18.5204], // Pune center
-        },
-        lastPingAt: new Date(),
-        totalCapacityUnits: 5,
-        availableCapacityUnits: 5,
-      },
-      {
-        _id: new mongoose.Types.ObjectId('673d4f8e1234567890abcd02'),
-        name: 'Sarah Rider',
-        phoneNumber: '+919876543211',
-        isOnline: true,
-        location: {
-          type: 'Point',
-          coordinates: [73.8600, 18.5250], // ~700m away
-        },
-        lastPingAt: new Date(),
-        totalCapacityUnits: 3,
-        availableCapacityUnits: 3,
-      },
-      {
-        _id: new mongoose.Types.ObjectId('673d4f8e1234567890abcd03'),
-        name: 'Mike Rider',
-        phoneNumber: '+919876543212',
-        isOnline: false,
-        location: {
-          type: 'Point',
-          coordinates: [73.8500, 18.5180],
-        },
-        lastPingAt: new Date(Date.now() - 60000),
-        totalCapacityUnits: 4,
-        availableCapacityUnits: 4,
-      },
-    ]);
-    
-    logger.info(`✅ Created ${riders.length} riders`);
-    
-    const restaurant = await Restaurant.create({
-      _id: new mongoose.Types.ObjectId('673d4f8e1234567890abce01'),
-      name: 'Demo Restaurant',
-      location: { type: 'Point', coordinates: [73.8567, 18.5204] },
-    });
-    
-    // Create demo order
-    const order = await Order.create({
-      _id: new mongoose.Types.ObjectId('673d4f8e1234567890abc001'),
-      customerId: 'customer-demo-123',
-      restaurantId: restaurant.id,
-      items: [{ name: 'Paneer thali', quantity: 1, price: 24900 }],
-      total: 24900,
-      restaurantLocation: restaurant.location,
-      deliveryLocation: {
-        type: 'Point',
-        coordinates: [73.8700, 18.5300],
-      },
-      status: OrderStatus.PLACED,
-    });
-    
-    logger.info('✅ Created demo order:', order._id);
-    
-    logger.info('\n📋 Demo Data:');
-    logger.info('Rider IDs:');
-    riders.forEach((r) => logger.info(`  - ${r._id} (${r.name}, online: ${r.isOnline})`));
-    logger.info(`\nOrder ID: ${order._id}`);
-    
-    await mongoose.disconnect();
-    process.exit(0);
-  } catch (error) {
-    logger.error('Seed failed:', error);
-    process.exit(1);
-  }
+const point = (lng: number, lat: number) => ({ type: 'Point', coordinates: [lng, lat] });
+const CENTER = point(73.8567, 18.5204); // Pune
+const RESTAURANT_ID = '673d4f8e1234567890abce01';
+const ORDER_ID = '673d4f8e1234567890abc001';
+const RIDERS = [
+  { _id: '673d4f8e1234567890abcd01', name: 'Rider One', isOnline: true, location: CENTER, units: 5 },
+  { _id: '673d4f8e1234567890abcd02', name: 'Rider Two', isOnline: true, location: point(73.86, 18.525), units: 3 },
+  { _id: '673d4f8e1234567890abcd03', name: 'Rider Three', isOnline: false, location: point(73.85, 18.518), units: 4 },
+];
+
+/** Why this database must not be seeded, or null when it may be. */
+export function seedRefusal(nodeEnv: string, uri: string): string | null {
+  if (nodeEnv === 'production') return 'NODE_ENV is production';
+  const hosts = /^mongodb:\/\/(?:[^@/]*@)?([^/?]+)/.exec(uri)?.[1].split(',') ?? [];
+  const local = hosts.length > 0 && hosts.every((host) => /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host));
+  return local ? null : 'the database is not on this computer';
 }
 
-seed();
+export async function seed(): Promise<void> {
+  const put = { upsert: true, runValidators: true, setDefaultsOnInsert: true };
+  await Promise.all(
+    RIDERS.map(({ _id, units, ...rider }) =>
+      Rider.updateOne(
+        { _id },
+        {
+          ...rider,
+          phoneNumber: `seed-${_id}`,
+          lastPingAt: new Date(),
+          totalCapacityUnits: units,
+          availableCapacityUnits: units,
+        },
+        put
+      )
+    )
+  );
+  await Restaurant.updateOne({ _id: RESTAURANT_ID }, { name: 'Demo Restaurant', location: CENTER }, put);
+  await Order.updateOne(
+    { _id: ORDER_ID },
+    {
+      customerId: 'customer-demo-123',
+      restaurantId: RESTAURANT_ID,
+      items: [{ name: 'Paneer thali', quantity: 1, price: 24900 }],
+      total: 24900,
+      restaurantLocation: CENTER,
+      deliveryLocation: point(73.87, 18.53),
+      status: OrderStatus.PLACED,
+    },
+    put
+  );
+}
+
+async function main() {
+  const refusal = seedRefusal(env.NODE_ENV, env.MONGODB_URI);
+  if (refusal) throw new Error(`Not seeding: ${refusal}`);
+  await connectDatabase();
+  await seed();
+  logger.info(`Seeded ${mongoose.connection.name}: ${RIDERS.length} riders, 1 restaurant, order ${ORDER_ID}`);
+  await mongoose.disconnect();
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    logger.error('Seed failed:', error);
+    process.exitCode = 1;
+  });
+}
