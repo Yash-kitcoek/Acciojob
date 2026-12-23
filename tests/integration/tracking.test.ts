@@ -5,7 +5,7 @@ import request from 'supertest';
 import { createApp } from '../../src/app';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { trackingHub } from '../../src/modules/tracking/tracking.hub';
-import { trackingService } from '../../src/modules/tracking/tracking.service';
+import { TrackingSnapshot, trackingService } from '../../src/modules/tracking/tracking.service';
 import { clearDatabase, createOrder, createRider, dispatchAndAccept, token, waitFor } from '../helpers';
 
 const app = createApp();
@@ -21,11 +21,11 @@ async function track(orderId: string, bearer = token('customer', 'customer-1')) 
     headers: { Authorization: `Bearer ${bearer}` },
     signal: controller.signal,
   });
-  const events: any[] = [];
+  const events: TrackingSnapshot[] = [];
   const stream = { response, events, raw: '', close: () => controller.abort() };
   (async () => {
     const decoder = new TextDecoder();
-    for await (const chunk of response.body as any) {
+    for await (const chunk of response.body!) {
       stream.raw += decoder.decode(chunk);
       events.splice(0, events.length, ...[...stream.raw.matchAll(/^data: (.*)$/gm)].map((m) => JSON.parse(m[1])));
     }
@@ -33,7 +33,7 @@ async function track(orderId: string, bearer = token('customer', 'customer-1')) 
   return stream;
 }
 
-const last = (events: any[]) => events[events.length - 1];
+const last = (events: TrackingSnapshot[]) => events[events.length - 1];
 
 function ping(riderId: string, body: object) {
   return request(app)
@@ -75,8 +75,8 @@ describe('GET /api/orders/:id/track', () => {
     await waitFor(async () => last(events).rider?.lat === 18.6);
     const far = last(events).eta_minutes;
     await ping(rider.id, { lat: 18.525, lng: 73.86 });
-    await waitFor(async () => last(events).rider.lat === 18.525);
-    expect(last(events).eta_minutes).toBeLessThan(far);
+    await waitFor(async () => last(events).rider?.lat === 18.525);
+    expect(last(events).eta_minutes).toBeLessThan(far!);
 
     await request(app)
       .post(`/api/orders/${order.id}/status`)

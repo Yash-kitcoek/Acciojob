@@ -5,7 +5,7 @@ import { offerService } from '../../src/modules/dispatch/offer.service';
 import { Order } from '../../src/modules/orders/order.model';
 import { orderService } from '../../src/modules/orders/order.service';
 import { Rider } from '../../src/modules/riders/rider.model';
-import { OrderStatus } from '../../src/shared/types';
+import { OfferStatus, OrderStatus } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider } from '../helpers';
 
 const free = async (riderId: string) => (await Rider.findById(riderId))!.availableCapacityUnits;
@@ -79,6 +79,33 @@ describe('Offer races', () => {
     console.log('Deadline race winners seen:', [...winners].join(', '));
   });
 
+  it('releases a slot once when expiry races with cancel', async () => {
+    for (let i = 0; i < 15; i++) {
+      await clearDatabase();
+      const rider = await createRider();
+      const order = await createOrder();
+      const { offer } = await offerService.dispatchOrder(order.id);
+      await Offer.updateOne({ _id: offer!.id }, { expiresAt: new Date(Date.now() - 1) });
+      await Promise.all([
+        offerService.expireOverdueOffers(),
+        orderService.updateStatus(order.id, OrderStatus.CANCELLED, { userId: 'a', role: 'admin' }),
+      ]);
+      expect(['EXPIRED', 'CANCELLED']).toContain((await Offer.findById(offer!.id))!.status);
+      expect((await Order.findById(order.id))!.status).toBe('CANCELLED');
+      expect(await free(rider.id)).toBe(5);
+    }
+  });
+
+  it('does nothing when a job runs again after its offer was saved', async () => {
+    const rider = await createRider();
+    const order = await createOrder();
+    const { offer } = await offerService.dispatchOrder(order.id);
+    expect((await offerService.dispatchOrder(order.id)).offer).toBeUndefined();
+    await offerService.acceptOffer(offer!.id, rider.id);
+    expect((await offerService.dispatchOrder(order.id)).offer).toBeUndefined();
+    expect(await free(rider.id)).toBe(4);
+  });
+
   it('releases a slot once when 20 workers expire the same offer', async () => {
     const rider = await createRider();
     const order = await createOrder();
@@ -105,7 +132,7 @@ describe('Offer races', () => {
       ]);
 
       expect((await Order.findById(order.id))!.status).toBe('CANCELLED');
-      expect(await Offer.countDocuments({ status: 'PENDING' })).toBe(0);
+      expect(await Offer.countDocuments({ status: OfferStatus.PENDING })).toBe(0);
       expect(await free(rider.id)).toBe(5);
     }
   });

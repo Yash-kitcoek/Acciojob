@@ -64,7 +64,10 @@ describe('Support without an AI provider', () => {
 /** Stands in for the AI provider: replies with the queued messages and records the requests. */
 describe('Support with an AI provider', () => {
   let server: Server;
-  const requests: any[] = [];
+  interface Sent {
+    messages: { content: string; tool_calls: { extra_content: { google: object } }[] }[];
+  }
+  const requests: Sent[] = [];
   const replies: (object | number)[] = [];
   const reply = (message: object, finish_reason: string) => ({ choices: [{ message, finish_reason }] });
   const callTool = (name: string, args = {}) =>
@@ -124,7 +127,7 @@ describe('Support with an AI provider', () => {
     expect(result).toMatchObject({ role: 'tool', tool_call_id: 'call_classify_delay_reason' });
     expect(result.content).toContain('RESTAURANT_PREPARATION_DELAY');
     // Gemini rejects the follow-up unless its own fields come back unchanged
-    expect(call.tool_calls[0].extra_content.google.thought_signature).toBe('sig');
+    expect(call.tool_calls[0].extra_content.google).toEqual({ thought_signature: 'sig' });
   });
 
   it('cannot be steered to another order', async () => {

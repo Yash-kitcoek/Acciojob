@@ -7,7 +7,7 @@ import { dispatchQueue } from '../../src/modules/dispatch/queue';
 import { dispatchWorkerService } from '../../src/modules/dispatch/worker.service';
 import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
-import { OrderStatus } from '../../src/shared/types';
+import { OfferStatus, OrderStatus } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider, waitFor } from '../helpers';
 
 const at = (lng: number) => ({ type: 'Point', coordinates: [lng, 18.5204] });
@@ -38,7 +38,7 @@ describe('Dispatch', () => {
 
     const { offer } = await offerService.dispatchOrder(order.id);
 
-    expect(offer).toMatchObject({ riderId: nearest.id, status: 'PENDING' });
+    expect(offer).toMatchObject({ riderId: nearest.id, status: OfferStatus.PENDING });
     expect(offer!.expiresAt.getTime() - Date.now()).toBeGreaterThan(29000);
     expect(offer!.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(30000);
     // An offer is not an assignment
@@ -71,14 +71,14 @@ describe('Dispatch', () => {
     await publisher.start();
     await dispatchQueue.add('dispatch-order', { orderId: order.id, eventId: 'e' });
     const pendingFor = (riderId: string) => async () =>
-      Boolean(await Offer.exists({ orderId: order.id, riderId, status: 'PENDING' }));
+      Boolean(await Offer.exists({ orderId: order.id, riderId, status: OfferStatus.PENDING }));
 
     await waitFor(pendingFor(first.id));
     await Offer.updateMany({ orderId: order.id }, { expiresAt: new Date() });
     await waitFor(pendingFor(second.id), 8000);
     expect((await Rider.findById(first.id))!.availableCapacityUnits).toBe(5);
 
-    await Offer.updateMany({ orderId: order.id, status: 'PENDING' }, { expiresAt: new Date() });
+    await Offer.updateMany({ orderId: order.id, status: OfferStatus.PENDING }, { expiresAt: new Date() });
     await waitFor(async () => (await dispatchStatus(order.id)) === 'NO_RIDER_AVAILABLE', 8000);
     expect(await Offer.countDocuments({ orderId: order.id })).toBe(2);
     expect((await Rider.findById(second.id))!.availableCapacityUnits).toBe(5);

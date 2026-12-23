@@ -1,3 +1,4 @@
+import { createHmac } from 'crypto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
@@ -48,6 +49,9 @@ describe('Payment webhook', () => {
 
     await expectRejected(order.id, await send(body, `t=${now},v1=${'0'.repeat(64)}`), 401, 'INVALID_SIGNATURE');
     await expectRejected(order.id, await send(`${body} `, signature(body)), 401, 'INVALID_SIGNATURE');
+    const t = String(now);
+    const wrongSecret = createHmac('sha256', 'another-secret').update(`${t}.${body}`).digest('hex');
+    await expectRejected(order.id, await send(body, `t=${t},v1=${wrongSecret}`), 401, 'INVALID_SIGNATURE');
     await expectRejected(order.id, await send(body, 'v1=abc'), 400, 'MALFORMED_SIGNATURE');
     await expectRejected(order.id, await send(body, signature(body, now - 301)), 401, 'STALE_SIGNATURE');
     // Moving the timestamp forward without the secret breaks the signature
@@ -63,6 +67,13 @@ describe('Payment webhook', () => {
     await expectRejected(order.id, await send('{}'), 400, 'VALIDATION_ERROR');
     await expectRejected(order.id, await send(event('0'.repeat(24))), 404, 'NOT_FOUND');
     await expectRejected(order.id, await send(event('nonsense')), 404, 'NOT_FOUND');
+  });
+
+  it('does not revive a cancelled order', async () => {
+    const order = await createOrder({ status: OrderStatus.CANCELLED });
+    const response = await send(event(order.id));
+    expect([response.status, response.body.error.code]).toEqual([409, 'ILLEGAL_TRANSITION']);
+    expect(await Order.findById(order.id)).toMatchObject({ status: 'CANCELLED', paymentStatus: 'PENDING' });
   });
 
   it('processes an event once under 20 concurrent deliveries and later replays', async () => {
