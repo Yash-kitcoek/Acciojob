@@ -1,0 +1,82 @@
+{
+  "target": "https://tomato-live-dispatch.onrender.com",
+  "at": "2026-12-23T10:13:58.701Z",
+  "simulator": {
+    "node": "v24.18.0",
+    "cpu": "AMD Ryzen 7 7435HS",
+    "cores": 16,
+    "memoryGb": 16,
+    "seed": 1
+  },
+  "commit": "adb6cc7",
+  "orders": 300,
+  "windowSeconds": 120,
+  "created": {
+    "total": 187,
+    "inWindow": 187,
+    "lastAtSeconds": 111.4
+  },
+  "paid": {
+    "total": 125,
+    "inWindow": 125,
+    "lastAtSeconds": 113.4
+  },
+  "ready": {
+    "total": 100,
+    "inWindow": 100,
+    "lastAtSeconds": 114.2
+  },
+  "ordersAccepted": 165,
+  "riders": 100,
+  "totalSeconds": 297,
+  "delivered": 121,
+  "notDelivered": 179,
+  "undeliveredByStatus": {
+    "READY": 20,
+    "DELIVERED": 23,
+    "ACCEPTED": 14,
+    "PICKED_UP": 4
+  },
+  "offers": 284,
+  "offersLeftToExpire": 8,
+  "doubleAssignments": 0,
+  "capacityViolations": 0,
+  "ordersNotMatchingServer": 0,
+  "slotsNotReleased": 4,
+  "serverChecks": {
+    "double_assignments": 0,
+    "capacity_violations": 0,
+    "slot_mismatches": 0,
+    "outbox_failed": 0,
+    "stalled_jobs": 0
+  },
+  "serverNow": {
+    "riders_online": 59,
+    "riders_at_capacity": 1,
+    "orders_without_rider": 41,
+    "oldest_waiting_ms": 0,
+    "queue_backlog": 0,
+    "offers_overdue": 0,
+    "outbox_oldest_pending_ms": 0,
+    "slots_reserved": 96
+  },
+  "serverReadyToOfferMs": {
+    "samples": 262,
+    "average": 2150,
+    "p50": 1562,
+    "p95": 4099
+  },
+  "requests": 4504,
+  "requestsPerSecond": 15,
+  "errorRatePercent": 20.69,
+  "readyToAcceptedMs": {
+    "average": 76094,
+    "p50": 61439,
+    "p95": 161886,
+    "max": 181183
+  },
+  "unexpectedResponses": {
+    "network The operation was aborted due to timeout": 771,
+    "network fetch failed": 161
+  }
+}

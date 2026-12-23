@@ -186,9 +186,19 @@ An earlier build of the same day, with CPU limits:
 | Laptop container, 512 MB | 0.1 | Did not finish in 275 s | Not measured |
 | Live site, Render free plan | 0.1 | 146 of 300, many requests timed out | 0, 0 |
 
-The current version on the live free site, with a lighter load of 40 orders in 42 seconds and 20 riders,
-delivered 40 of 40 without errors: p50 2.9 s, p95 4.0 s, no slot mismatches. The full load was not repeated
-there with this version.
+The current version was run on the live free site with the full load too, on 23 December 2026 (commit
+`adb6cc7`). **It did not pass:**
+
+| Measure, live free plan, 300 orders and 100 riders | Result |
+|---|---|
+| Orders the simulator saw created, paid, `READY` in 120 s | 187, 125, 100 |
+| Delivered | 121 confirmed, 23 more delivered although the answer was lost |
+| Ready to accepted | p50 61 s, p95 162 s |
+| Requests, errors | 4,504, 20.7%, all timeouts or lost connections |
+| Double assignments, over capacity, slot mismatches | 0, 0, 0 |
+
+With a lighter load of 40 orders in 42 seconds and 20 riders, an earlier build of the same day delivered
+40 of 40 there without errors: p50 2.9 s, p95 4.0 s, no slot mismatches.
 
 Under overload the rules held, but orders waited. The free plan is too small for this load. The app
 used about 150 MB of memory in the containers.
