@@ -12,7 +12,7 @@ import { PaymentEvent } from './payment-event.model';
 const eventSchema = z.object({
   id: z.string().min(1).max(255),
   type: z.string(),
-  data: z.object({ order_id: z.string(), amount: z.number() }),
+  data: z.object({ order_id: z.string(), amount: z.number().int().positive() }),
 });
 
 const digest = (timestamp: string | number, rawBody: Buffer | string) =>
@@ -46,7 +46,7 @@ function parseEvent(rawBody: Buffer) {
   try {
     return eventSchema.parse(JSON.parse(rawBody.toString('utf8')));
   } catch {
-    throw new ValidationError('Webhook body must contain id, type, data.order_id and data.amount');
+    throw new ValidationError('Webhook body must contain id, type, data.order_id and data.amount in whole paise');
   }
 }
 

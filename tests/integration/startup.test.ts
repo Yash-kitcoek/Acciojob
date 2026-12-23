@@ -4,7 +4,7 @@ import request from 'supertest';
 import { seed, seedRefusal } from '../../scripts/seed';
 import { createApp } from '../../src/app';
 import { connectDatabase } from '../../src/config/database';
-import { env } from '../../src/config/env';
+import { env, envSchema } from '../../src/config/env';
 import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { clearDatabase, createOrder, createRider } from '../helpers';
@@ -32,6 +32,18 @@ describe('Starting up', () => {
     expect(await unique('Assignment')).toEqual(['orderId']);
     expect(await unique('PaymentEvent')).toEqual(['providerEventId']);
     expect(await unique('IdempotencyRecord')).toEqual(['customerId,key']);
+  });
+});
+
+describe('Settings', () => {
+  it('refuses numbers that would break dispatch', () => {
+    const problems = (overrides: object) =>
+      envSchema.safeParse({ ...process.env, ...overrides }).error?.issues.map((i) => i.path[0]) ?? [];
+    expect(problems({})).toEqual([]);
+    for (const name of ['OFFER_TTL_SECONDS', 'LOCATION_TTL_SECONDS', 'WORKER_CONCURRENCY', 'ETA_ASSUMED_SPEED_KMPH', 'RATE_LIMIT_MAX_REQUESTS']) {
+      for (const value of ['0', '-5', 'abc', '']) expect(problems({ [name]: value })).toEqual([name]);
+    }
+    expect(problems({ DISPATCH_INITIAL_RADIUS_METERS: '20000' })).toEqual(['DISPATCH_MAX_RADIUS_METERS']);
   });
 });
 

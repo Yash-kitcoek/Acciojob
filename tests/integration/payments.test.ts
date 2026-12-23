@@ -78,6 +78,10 @@ describe('Payment webhook', () => {
     await expectRejected(order.id, await send(amount), 422, 'AMOUNT_MISMATCH');
     await expectRejected(order.id, await send(event(order.id, { type: 'payment.failed' })), 422, 'UNSUPPORTED_EVENT_TYPE');
     await expectRejected(order.id, await send('{}'), 400, 'VALIDATION_ERROR');
+    for (const amount of [249.5, -24900, 0, 2 ** 53, '24900']) {
+      const body = event(order.id, { data: { order_id: order.id, amount } });
+      await expectRejected(order.id, await send(body), 400, 'VALIDATION_ERROR');
+    }
     await expectRejected(order.id, await send(event('0'.repeat(24))), 404, 'NOT_FOUND');
     await expectRejected(order.id, await send(event('nonsense')), 404, 'NOT_FOUND');
   });
