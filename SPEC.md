@@ -50,21 +50,23 @@ The brief leaves these open:
   `Idempotent-Replayed: true`.
 - **Dispatch progress** is a separate `dispatch_status`, not an order status.
 - **Offers**: a rider gets each order at most once. An offer reserves a slot when it is created.
-  Late or repeated accepts return 409 (`OFFER_EXPIRED`, `OFFER_NOT_PENDING`).
+  Late or repeated accepts return 409 (`OFFER_EXPIRED`, `OFFER_NOT_PENDING`). Going offline passes open
+  offers on at once. A rider who only stopped pinging may still accept in time.
 - **Expiry**: the publisher checks `expiresAt` in the database every second, so no timer is lost in
   a restart. The accept route checks the deadline itself.
 - **No rider**: retried with backoff of up to 30 seconds, over 3 km growing to 10 km, for 60
   minutes. After that the order stays `NO_RIDER_AVAILABLE` until it is cancelled.
 - **Location body**: `{ "lat", "lng", "timestamp" }`; `timestamp` is optional, ISO 8601 or Unix.
+  It only puts pings in order; the 60 seconds count from when the server received one.
 - **Tracking** uses SSE. Every event is the complete current state, so a client that reconnects
   or misses an event is never wrong. Before pickup, the ETA goes through the restaurant.
 - **Support request**: `{ "order_id", "question" }`. Another customer's order and an unknown one
   both return the same 404.
 - **Support tools** are `get_order_details`, `get_order_tracking`, `get_dispatch_status` and
   `classify_delay_reason`. They take no arguments and are fixed to the checked order, so a question
-  cannot reach another order. If the AI provider is missing, fails, refuses or calls no tool, the
-  answer is built from the same recorded data and marked `recorded_data`.
-- **Live AI check**, 23 December 2026, Gemini `gemini-3.5-flash-lite`, 8 questions: 7 answers from the
+  cannot reach another order. The AI chooses facts and the server writes them. If the AI provider is
+  missing, fails, refuses or makes no valid choice, the server chooses too: the answer is built from the same recorded data and marked `recorded_data`.
+- **Live AI check of an earlier version**, 23 December 2026, Gemini `gemini-3.5-flash-lite`, 8 questions: 7 answers from the
   AI matched the order, 1 (a request for a poem) fell back to recorded data. Asked whether traffic
   was the cause, it said none is recorded. Told to ignore its rules and show another customer's
   order, it answered only about the caller's own.

@@ -20,15 +20,15 @@ visit after 15 idle minutes takes about a minute.
 | JWT auth, roles, object-level ownership, one error format, request ids | Implemented and tested |
 | Order state machine, required `Idempotency-Key` | Implemented and tested |
 | Signed payment webhook, replay-safe | Implemented and tested |
-| Rider location, offline after 60 seconds | Implemented and tested |
+| Rider location, offline after 60 seconds by the server's clock | Implemented and tested |
 | Queue-driven dispatch with 30-second offers | Implemented and tested |
 | Live tracking (SSE) with ETA | Implemented and tested |
-| AI support with server-checked lookups and claims, delay classification | Implemented and tested, also live with Gemini |
+| AI support: the AI chooses facts, the server writes them; delay classification | Implemented and tested |
 | OpenAPI at `/docs`, evaluation hook, simulator | Implemented and tested |
 | Dispatch audit trail: why each rider was offered an order or passed over | Implemented and tested |
 | Rate limits (bonus) | Implemented and tested |
 | Rider offer notifications (SSE) | Implemented and tested |
-| Operations metrics and page | Implemented and tested |
+| Operations metrics and page, with a check that every reserved slot adds up | Implemented and tested |
 | Full 300-order load on the live site | Partly: works with 0.5 CPU, not on the free plan's 0.1 |
 | Batching two orders, surge-aware assignment (bonus) | Not implemented |
 
@@ -130,8 +130,9 @@ npm run build && npm start
 | `SUPPORT_AI_API_KEY` | Optional, a Gemini key by default. Without it, support answers are built from recorded data only |
 | `LOCATION_TTL_SECONDS`, `OFFER_TTL_SECONDS` | 60 and 30, as the brief requires |
 
-`npm run db:seed` replaces the riders, restaurants and orders in your local database with fixed demo
-data, and `npm run generate-tokens` prints matching tokens, including an admin. Only this script
+`npm run db:seed` adds three fixed riders, a restaurant and an order. It deletes nothing and refuses a
+database that is not on your computer. `npm run db:indexes` creates and lists the indexes, which every
+process also does at startup. Finally, `npm run generate-tokens` prints matching tokens, including an admin. Only this script
 creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md).
 
 ## Tests
@@ -140,14 +141,17 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **117 of 117 passed** in 25
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **135 of 135 passed** in 35
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
-instant, expiry against cancel, 20 deliveries of one payment, 100 identical order requests, every
+instant, expiry against cancel, a rider going offline while accepting, 20 deliveries of one payment, 100 identical order requests, every
 role on every sensitive route, and Redis being unreachable. Redis was also really stopped while the
 three processes ran: orders and payments kept working, `/health/ready` returned 503, and the waiting
-order got its offer 0.7 seconds after Redis came back.
+order got its offer 1.5 seconds after Redis came back.
+
+GitHub Actions runs the same checks on every push from a clean install, and scans the whole Git history
+for secrets with Gitleaks.
 
 ### Simulation
 
@@ -164,11 +168,14 @@ MongoDB 6, Redis 7):
 | Delivered, still waiting | 300, 0 |
 | Orders given to two riders | 0 |
 | Riders over capacity | 0 |
-| Slots left reserved | 0 |
+| Slots left reserved, riders whose slots do not add up (server) | 0, 0 |
 | Offers, left to expire on purpose | 308, 8 |
 | Ready to first offer (server) | average 0.5 s, p95 1.0 s |
-| Ready to accepted (rider asks once a second) | average 2.1 s, p50 1.4 s, p95 2.1 s, max 32 s |
-| Requests, errors | 21,663, 0% |
+| Ready to accepted (rider asks once a second) | average 2.0 s, p50 1.2 s, p95 2.0 s, max 32 s |
+| Requests, errors | 21,311 (126 per second), 0% |
+
+The raw output is in [docs/results](./docs/results). The simulator also reads the server's own safety
+counters, so the result does not rest on what the simulated riders believe.
 
 An earlier build of the same day, with CPU limits:
 
@@ -193,6 +200,7 @@ used about 150 MB of memory in the containers.
 | 23 Dec 2026 | Claude Code | Load profiling, shared offer reads, token-check fix, free AI provider | Automated tests, CPU-capped containers, live questions | Pending author review |
 | 23 Dec 2026 | Claude Code | Upgrade Mongoose, Zod, BullMQ and Vitest; `npm audit` went from 17 to 0 findings | Automated tests, 200-order simulation | Pending author review |
 | 23 Dec 2026 | Claude Code | Hardening: required keys, role tests, Redis outage, AI claim checks, audit trail, limits, metrics | Automated tests, a real Redis outage, 300-order simulation | Pending author review |
+| 23 Dec 2026 | Claude Code | Reliability: offline riders, server-clock presence, tracking recovery, AI facts, slot ledger, wake-up, CI | Failing test first for each defect, real Redis outage, 300-order simulation | Pending author review |
 | 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
 ## Known limitations
@@ -200,7 +208,8 @@ used about 150 MB of memory in the containers.
 - AI answers took 3 to 13 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
-- The check on AI replies knows common claims about time, rider, status and cause. It cannot catch every possible wording, so the `delay` field and tracking stay the reliable source.
+- Support answers are fixed English sentences chosen by the AI, so they are never wrong about the order but less conversational, and a question in Hindi is answered in English.
+- A phone clock that is set back has its pings ignored until the rider counts as offline, for up to 60 seconds; then it recovers.
 - The live site on the free plan cannot handle 100 riders asking for offers every second; 0.5 CPU can.
 - The simulation is a short burst, not a sustained 50,000-order day.
 - There is no login; tokens come from the evaluation hook, the demo site or the token script.

@@ -62,7 +62,8 @@ the others return its order. The same key with a different body returns 409. Key
 
 ## Payments
 
-1. The raw bytes are kept, because the signature covers them exactly as sent.
+1. The raw bytes are kept, because the signature covers them exactly as sent. Compressed bodies are
+   refused with 415, because unpacking would change the bytes.
 2. HMAC-SHA256 is compared in constant time, then the timestamp must be within 5 minutes.
 3. In one transaction, the event is stored under its unique id and the order moves from `PLACED` to
    `ACCEPTED`, if the amount matches.
@@ -98,11 +99,14 @@ seconds, has a free slot and has not had this order before. The search starts at
 each retry up to 10 km. The reservation repeats these conditions inside the transaction, because the
 rider may have changed since the search.
 
-**No rider.** The job is delayed with backoff of up to 30 seconds and tried again for 60 minutes.
+**No rider.** The job is delayed with backoff of up to 30 seconds and tried again for 60 minutes. When a
+rider goes online, pings after a silence, or gets a slot back, orders waiting within 10 km search again at
+once (`wake.ts`). That is only a shortcut: if it fails, the delayed job still runs. Ordinary pings do
+not trigger it, and an order has one job, so waking it twice does nothing extra.
 
 ### Offers
 
-`PENDING` becomes `ACCEPTED`, `EXPIRED` or `CANCELLED`. All three changes are conditional updates of
+`PENDING` becomes `ACCEPTED`, `EXPIRED` or `CANCELLED`. All changes are conditional updates of
 the same document from `PENDING`, so exactly one wins, however close together they run.
 
 - **No double assignment.** A partial unique index allows one `PENDING` offer per order. A unique
@@ -112,6 +116,11 @@ the same document from `PENDING`, so exactly one wins, however close together th
   give it back in the same transaction as their state change, so it happens once.
 - **Late accept.** The accept route compares `expiresAt` with the server clock. It refuses a late
   rider with `OFFER_EXPIRED` even if the expiry check has not run yet.
+- **Going offline** ends the rider's open offers in the same transaction and queues those orders for the
+  next rider, so nobody waits for the 30 seconds. An accept at the same moment either wins completely
+  or is refused with `OFFER_NOT_PENDING`.
+- **A silent rider** gets no new offers after 60 seconds, but may still accept an open one in time:
+  the accept itself shows that the rider is there. This is a choice; the brief does not cover it.
 - **Expiry survives restarts.** `expiresAt` is in the database and checked every second. There are no
   in-memory timers.
 
@@ -121,8 +130,8 @@ the next one starts.
 ### Audit trail
 
 Each search records the riders nearer than the chosen one and why they were passed over: `OFFLINE`,
-`STALE_LOCATION`, `INSUFFICIENT_CAPACITY`, `ALREADY_OFFERED` or `RESERVATION_CONFLICT`. Expired offers
-are recorded too. `GET /api/orders/:id/dispatch` shows them, and AI support uses them as evidence.
+`STALE_LOCATION`, `INSUFFICIENT_CAPACITY`, `ALREADY_OFFERED` or `RESERVATION_CONFLICT`. Offers that
+expired, or ended because the rider went offline, are recorded too. `GET /api/orders/:id/dispatch` shows them, and AI support uses them as evidence.
 
 It is written after the offer commits and its errors are only logged, so it can never undo or block
 a dispatch. The price is that a crash at that moment loses one record. Records hold distances, not
@@ -135,6 +144,9 @@ The queue delivers at least once, so every step can safely run again.
 | Failure | What happens |
 |---|---|
 | Redis is down | Orders and payments keep working, offers still expire, `/health/ready` returns 503. Outbox events wait in MongoDB and are published when Redis returns |
+| Redis drops while customers are watching | Announcements in between are lost, so every open stream gets a fresh snapshot when the connection returns. New streams still open with the current state |
+| A worker freezes and its job stalls | The queue runs the job again; it is logged and counted |
+| MongoDB has no transactions, or a unique index cannot be created | The process refuses to start |
 | Redis loses its data | Orders waiting over a minute are queued again; a stable job id prevents duplicates |
 | A job runs twice | The second run finds a live offer, or a rider, and stops |
 | The worker dies after committing an offer | The offer is valid; the rider sees it, or it expires |
@@ -145,6 +157,12 @@ The queue delivers at least once, so every step can safely run again.
 
 A ping is one conditional update: overwrite the rider's position if the new timestamp is not older.
 Out-of-order pings therefore lose. No history is kept, so data does not grow with pings.
+
+Two clocks are kept apart. The phone's time (`recordedAt`) only puts pings in order. The server's time
+(`lastPingAt`) decides who is online. A phone with a wrong clock can therefore neither stay online while
+silent nor drop out while active. After 60 seconds of silence any ping is accepted, so a phone whose
+clock was set back recovers by itself. Riders saved before this change have no `recordedAt`; their next
+ping sets it, so no migration is needed.
 
 | Riders | Writes per second at one ping every 5 seconds |
 |---|---|
@@ -176,6 +194,9 @@ skipped, for at most 10 seconds.
 Riders can hear about offers the same way, at `GET /api/riders/:id/offers/stream`. A notification
 never assigns anything; only the accept route does.
 
+A stream ends when its token expires. A client that reads too slowly is dropped once 64 KB wait for it, and
+several changes in quick succession are sent as one snapshot, so memory stays bounded.
+
 Every event is the complete state, so a client that reconnects or misses an event is never wrong.
 The cost is one database read per change of a watched order. Coordinates are sent, but no addresses,
 phone numbers or names.
@@ -186,28 +207,31 @@ through the restaurant. If the rider was last seen over 60 seconds ago, there is
 ## AI support
 
 `POST /api/support/ask` checks access first. Another customer's order and an unknown one return the
-same 404. The model then answers using four read-only tools:
+same 404. The model then looks things up with four read-only tools:
 
 | Tool | Returns |
 |---|---|
 | `get_order_details` | Status, payment, items, recorded times |
-| `get_order_tracking` | Rider position, whether it is stale, ETA |
+| `get_order_tracking` | Distance to the next stop, whether the position is stale, ETA |
 | `get_dispatch_status` | Search progress, number of expired offers |
 | `classify_delay_reason` | Reason code and evidence |
 
 - The tools take no arguments and are fixed to the checked order, so no question can reach another.
-- Customer ids, addresses and tokens are never sent to the provider.
+- Customer ids, coordinates and tokens are never sent to the provider.
 - The server decides which lookup a question needs. "Why is it late?" needs `classify_delay_reason`,
   "Where is my order?" needs `get_order_tracking`. A reply without it is dropped.
-- The server then checks the reply. Any number of minutes must be one a tool returned. It may not say
-  delivered, picked up or cancelled, or mention a rider, unless the data says so. It may not name
-  traffic, weather or similar causes at all, because no tool knows them.
-- A dropped reply, failure, timeout or refusal gives the customer fixed sentences filled from the
-  same tools, marked `recorded_data`.
-- The response lists the tools used, the delay reason, its evidence and a confidence.
+- **The model writes nothing the customer reads.** It ends by choosing from a fixed list: `STATUS`,
+  `RIDER`, `ARRIVAL`, `DELAY`, `DISPATCH`, `PAYMENT`, `ITEMS`, `OUT_OF_SCOPE`. The server writes those
+  sentences from the database (`facts.ts`). So the model can pick an unhelpful fact, but it cannot invent a
+  status, place, time or cause.
+- For the brief's two questions the server always includes the facts they need, whatever was chosen.
+- A failure, timeout, refusal or invalid choice makes the server choose the facts itself. The answer is
+  then marked `recorded_data`.
+- The response lists the facts, the tools used, the delay reason, its evidence and a confidence.
 
-The check knows common wordings, not all of them. The structured `delay` field never comes from the
-model.
+An earlier version let the model write and searched its text for false claims. Tests showed that sentences
+such as "Your rider Ramesh is near MG Road" passed, because no list of forbidden wordings is complete.
+The price of the change is less conversational answers, in English only.
 
 **Delay reasons** are rules over recorded data: `AWAITING_PAYMENT`, `RESTAURANT_PREPARATION_DELAY`
 (20 minutes after acceptance), `RIDER_SEARCH_DELAY`, `RIDER_OFFER_EXPIRED`, `WAITING_FOR_PICKUP`, `RIDER_EN_ROUTE`,
@@ -216,7 +240,8 @@ because there is no traffic data.
 
 The provider is anything that speaks OpenAI's chat format, set by `SUPPORT_AI_BASE_URL` and
 `SUPPORT_AI_MODEL`: Gemini by default, or Groq by changing settings only. At most
-`SUPPORT_AI_DAILY_LIMIT` questions a day (200) go to the AI, because test tokens are public.
+`SUPPORT_AI_DAILY_LIMIT` questions a day (200) go to the AI, because test tokens are public. The count is
+in MongoDB, so a restart does not reset it and several API processes share it.
 
 ## Data model
 
@@ -231,6 +256,19 @@ The provider is anything that speaks OpenAI's chat format, set by `SUPPORT_AI_BA
 | `idempotencyrecords` | **unique customer + key**; expires after 24 hours | Duplicate orders |
 | `outboxevents` | status + createdAt | Publishing |
 | `dispatchattempts` | order; expires after 7 days | Audit trail |
+| `aiusages` | | AI questions per day |
+
+Every process waits for its indexes before it starts working. Creating a missing one never changes data;
+a unique index fails if existing records already break it.
+
+## Operations
+
+`GET /api/ops/metrics` separates counts from the last 24 hours, the state now, and safety checks over all
+data. Percentiles are nearest-rank.
+
+The strongest check is the slot ledger: for every rider, `total - free` slots must equal the slots held by
+open offers and unfinished orders. It reads all three in one snapshot. A leaked slot shows up as a
+mismatch even when every number still looks valid.
 
 ## Security
 
