@@ -6,6 +6,7 @@ import { createApp } from '../../src/app';
 import { env } from '../../src/config/env';
 import { classifyDelay, DelayFacts } from '../../src/modules/support/delay';
 import { Rider } from '../../src/modules/riders/rider.model';
+import { trackingService } from '../../src/modules/tracking/tracking.service';
 import { DispatchStatus, OrderStatus } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider, dispatchAndAccept, token } from '../helpers';
 
@@ -152,6 +153,43 @@ describe('Support with an AI provider', () => {
     expect([status, body.source, requests.length]).toEqual([200, 'recorded_data', 0]);
   });
 
+  it('refuses answers that skipped the lookup the question needs', async () => {
+    const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
+    for (const [question, wrong, right] of [
+      ['Why is it late?', 'get_order_details', 'classify_delay_reason'],
+      ['Where is my order?', 'get_order_details', 'get_order_tracking'],
+    ]) {
+      replies.push(callTool(wrong), say('All good.'), callTool(right), say('All good.'));
+      expect((await ask(order.id, question)).body.source).toBe('recorded_data');
+      expect((await ask(order.id, question)).body.source).toBe('ai');
+    }
+  });
+
+  it('refuses claims the data does not support, whatever was looked up', async () => {
+    const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
+    for (const lie of [
+      'Your order has already been delivered.',
+      'Your rider is around the corner.',
+      'It will arrive in 5 minutes.',
+      'It is delayed by heavy traffic.',
+      'It was cancelled.',
+    ]) {
+      replies.push(callTool('get_order_tracking'), say(lie));
+      const { body } = await ask(order.id, 'Where is my order?');
+      expect([lie, body.source]).toEqual([lie, 'recorded_data']);
+    }
+  });
+
+  it('accepts true statements about time, rider and status', async () => {
+    await createRider();
+    const order = await createOrder();
+    await dispatchAndAccept(order.id);
+    const eta = (await trackingService.getSnapshot(order.id)).eta_minutes;
+    const truth = `Your rider is on the way, about ${eta} minutes away. It has not been delivered yet.`;
+    replies.push(callTool('get_order_tracking'), say(truth));
+    expect((await ask(order.id, 'Where is my order?')).body).toMatchObject({ source: 'ai', answer: truth });
+  });
+
   it('falls back to recorded data when the model fails, refuses, loops or looks nothing up', async () => {
     const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
     const expected = 'The restaurant has your order and is preparing it.';
@@ -186,19 +224,20 @@ describe('Delay classification', () => {
     ['AWAITING_PAYMENT', { status: OrderStatus.PLACED }],
     ['NO_DELAY_OBSERVED', { status: OrderStatus.ACCEPTED, acceptedAt: minutesAgo(19) }],
     ['RESTAURANT_PREPARATION_DELAY', { status: OrderStatus.ACCEPTED, acceptedAt: minutesAgo(20) }],
-    ['INSUFFICIENT_DATA', { status: OrderStatus.ACCEPTED }],
+    ['UNKNOWN_OR_INSUFFICIENT_DATA', { status: OrderStatus.ACCEPTED }],
     ['NO_DELAY_OBSERVED', {}],
-    ['RIDER_SEARCH_DELAY', { expiredOffers: 1 }],
+    ['RIDER_OFFER_EXPIRED', { expiredOffers: 1 }],
     ['RIDER_SEARCH_DELAY', { dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }],
-    ['INSUFFICIENT_DATA', { readyAt: undefined }],
+    ['UNKNOWN_OR_INSUFFICIENT_DATA', { readyAt: undefined }],
     ['WAITING_FOR_PICKUP', { rider: rider(false) }],
     ['RIDER_EN_ROUTE', { status: OrderStatus.PICKED_UP, rider: rider(false) }],
     ['LOCATION_STALE', { status: OrderStatus.PICKED_UP, rider: rider(true) }],
-    ['INSUFFICIENT_DATA', { status: OrderStatus.PICKED_UP }],
+    ['UNKNOWN_OR_INSUFFICIENT_DATA', { status: OrderStatus.PICKED_UP }],
     ['ORDER_CLOSED', { status: OrderStatus.DELIVERED }],
   ])('%s', (reason, overrides) => {
     const result = classifyDelay(facts(overrides));
     expect(result.reason).toBe(reason);
     expect(result.evidence.length).toBeGreaterThan(0);
+    expect(result.confidence === 'NONE').toBe(reason === 'UNKNOWN_OR_INSUFFICIENT_DATA');
   });
 });

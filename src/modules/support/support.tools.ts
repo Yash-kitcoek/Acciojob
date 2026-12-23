@@ -1,5 +1,6 @@
 import { DispatchStatus, OfferStatus } from '../../shared/types';
 import { Offer } from '../dispatch/offer.model';
+import { auditService } from '../dispatch/audit.service';
 import { orderService } from '../orders/order.service';
 import { trackingService } from '../tracking/tracking.service';
 import { classifyDelay } from './delay';
@@ -31,14 +32,21 @@ export function createSupportTools(orderId: string) {
   const getOrderTracking = () => trackingService.getSnapshot(orderId);
   
   const getDispatchStatus = async () => {
-    const [order, expiredOffers] = await Promise.all([
+    const [order, expiredOffers, decisions] = await Promise.all([
       orderService.getOrder(orderId),
       Offer.countDocuments({ orderId, status: OfferStatus.EXPIRED }),
+      auditService.getDecisions(orderId),
     ]);
+    const lastSearch = decisions.filter(({ outcome }) => outcome !== 'OFFER_EXPIRED').at(-1);
+    const skipped: Record<string, number> = {};
+    for (const { decision, reason } of lastSearch?.candidates ?? []) {
+      if (decision === 'SKIPPED') skipped[reason] = (skipped[reason] ?? 0) + 1;
+    }
     return {
       dispatch_status: order.dispatchStatus as DispatchStatus,
       rider_assigned: Boolean(order.assignedRiderId),
       expired_offers: expiredOffers,
+      nearby_riders_skipped: skipped,
     };
   };
   
@@ -54,6 +62,7 @@ export function createSupportTools(orderId: string) {
       acceptedAt: order.acceptedAt,
       readyAt: order.readyAt,
       expiredOffers: dispatch.expired_offers,
+      skippedRiders: dispatch.nearby_riders_skipped,
       rider: tracking.rider,
     });
   };
@@ -76,7 +85,7 @@ export function describeTools(tools: ReturnType<typeof createSupportTools>): Sup
     },
     {
       name: 'get_dispatch_status',
-      description: 'Progress of finding a rider, including how many rider offers expired.',
+      description: 'Progress of finding a rider, including how many rider offers expired and why nearby riders were passed over.',
       run: tools.getDispatchStatus,
     },
     {

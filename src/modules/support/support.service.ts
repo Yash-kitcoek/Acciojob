@@ -2,8 +2,9 @@ import { env } from '../../config/env';
 import { canViewOrder } from '../../middleware/auth';
 import { NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
-import { JWTPayload } from '../../shared/types';
+import { JWTPayload, OrderStatus } from '../../shared/types';
 import { Order } from '../orders/order.model';
+import { findUnsupportedClaim } from './claims';
 import { askModel } from './ai.provider';
 import { DelayReason } from './delay';
 import { createSupportTools, describeTools } from './support.tools';
@@ -29,9 +30,27 @@ const STATUS_TEXT: Record<string, string> = {
 
 const DELAY_TEXT: Partial<Record<DelayReason, string>> = {
   RESTAURANT_PREPARATION_DELAY: 'It is late because the restaurant is taking longer than usual to prepare it.',
-  RIDER_SEARCH_DELAY: 'It is late because no nearby rider has accepted it yet.',
+  RIDER_SEARCH_DELAY: 'It is late because no rider nearby is free to take it yet.',
+  RIDER_OFFER_EXPIRED: 'It is late because a rider did not accept it in time, so we are asking the next one.',
   AWAITING_PAYMENT: 'It will not start until the payment succeeds.',
 };
+
+const ASKS_WHY = /\b(why|late|delay\w*|slow|kyu\w*|der)\b/i;
+const ASKS_WHERE = /\b(where|when|eta|how long|arriv\w*|location|track\w*|kahan?|kab)\b/i;
+
+/** The lookups an answer must rest on. The server checks this, whatever the model claims. */
+function requiredTools(question: string): string[] {
+  return [
+    ...(ASKS_WHY.test(question) ? ['classify_delay_reason'] : []),
+    ...(ASKS_WHERE.test(question) ? ['get_order_tracking'] : []),
+  ];
+}
+
+/** Collects every number of minutes in what the tools returned. */
+function minutesIn(results: object[]): number[] {
+  const text = JSON.stringify(results);
+  return [...text.matchAll(/"eta_minutes":(\d+)|(\d+) minutes/g)].map(([, a, b]) => Number(a ?? b));
+}
 
 export class SupportService {
   async ask(user: JWTPayload, orderId: string, question: string) {
@@ -43,11 +62,14 @@ export class SupportService {
     
     const tools = createSupportTools(orderId);
     const called = new Set<string>();
+    const results: object[] = [];
     const recorded = describeTools(tools).map((tool) => ({
       ...tool,
-      run: () => {
+      run: async () => {
+        const result = await tool.run();
         called.add(tool.name);
-        return tool.run();
+        results.push(result);
+        return result;
       },
     }));
     
@@ -55,10 +77,20 @@ export class SupportService {
     if (env.SUPPORT_AI_API_KEY && withinDailyLimit()) {
       try {
         const reply = await askModel(question, recorded);
-        // A reply that looked nothing up cannot be based on the order
-        if (called.size > 0) answer = reply;
+        const missing = requiredTools(question).filter((name) => !called.has(name));
+        if (called.size === 0 || missing.length > 0) {
+          throw new Error(`Answered without looking up: ${missing.join(', ') || 'anything'}`);
+        }
+        const { status, rider } = await tools.getOrderTracking();
+        const unsupported = findUnsupportedClaim(reply, {
+          status: status as OrderStatus,
+          hasRider: Boolean(rider),
+          minutes: minutesIn(results),
+        });
+        if (unsupported) throw new Error(`Unsupported claim about: ${unsupported}`);
+        answer = reply;
       } catch (error) {
-        logger.warn('AI support unavailable, using recorded data', { error: (error as Error).message });
+        logger.warn('AI answer not used, falling back to recorded data', { error: (error as Error).message });
       }
     }
     
@@ -108,7 +140,7 @@ export class SupportService {
     
     if (DELAY_TEXT[delay.reason]) {
       sentences.push(DELAY_TEXT[delay.reason]!);
-    } else if (/\b(why|late|delay\w*|long|slow)\b/i.test(question) && delay.reason !== 'ORDER_CLOSED') {
+    } else if (ASKS_WHY.test(question) && delay.reason !== 'ORDER_CLOSED') {
       sentences.push('We have no recorded cause for a delay.');
     }
     return sentences.join(' ');
