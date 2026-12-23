@@ -9,7 +9,9 @@ import { Assignment } from '../dispatch/assignment.model';
 import { offerService } from '../dispatch/offer.service';
 import { Offer } from '../dispatch/offer.model';
 import { DispatchAttempt } from '../dispatch/dispatch-attempt.model';
+import { IdempotencyRecord } from '../orders/idempotency.model';
 import { Order } from '../orders/order.model';
+import { PaymentEvent } from '../payments/payment-event.model';
 import { signPayment } from '../payments/payment.service';
 import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
@@ -50,7 +52,8 @@ async function clear(prefix: string): Promise<void> {
   const owned = new RegExp(`^${prefix}`);
   const orderIds = (await Order.find({ customerId: owned }).select('_id')).map((o) => o.id);
   await Promise.all([
-    Order.deleteMany({ customerId: owned }),
+    IdempotencyRecord.deleteMany({ customerId: owned }),
+    PaymentEvent.deleteMany({ orderId: { $in: orderIds } }),
     Rider.deleteMany({ phoneNumber: owned }),
     Restaurant.deleteMany({ name: owned }),
     Assignment.deleteMany({ orderId: { $in: orderIds } }),
@@ -58,6 +61,8 @@ async function clear(prefix: string): Promise<void> {
     Offer.deleteMany({ orderId: { $in: orderIds } }),
     OutboxEvent.deleteMany({ aggregateId: { $in: orderIds } }),
   ]);
+  // Last, because after a crash the next cleanup finds the rest through the orders
+  await Order.deleteMany({ customerId: owned });
 }
 
 export class DemoService {
@@ -113,7 +118,7 @@ export class DemoService {
       riders: riders.map((rider, i) => ({
         riderId: rider.id,
         name: rider.name,
-        location: rider.location.coordinates,
+        location: rider.location!.coordinates,
         isOnline: rider.isOnline,
         gpsOn: !RIDERS[i].stale,
         lastPingAt: rider.lastPingAt,
