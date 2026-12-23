@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
+import { env } from '../../src/config/env';
 import { Assignment } from '../../src/modules/dispatch/assignment.model';
 import { onOneRoute } from '../../src/modules/dispatch/batching';
 import { DispatchAttempt } from '../../src/modules/dispatch/dispatch-attempt.model';
@@ -35,7 +36,17 @@ const offeredTo = async (overrides = {}) => {
   return (await offerService.dispatchOrder(order.id)).offer?.riderId;
 };
 
+describe('With batching off, the default', () => {
+  it('asks the nearest rider, even when another collects an order for the same route', async () => {
+    await clearDatabase();
+    const { nearest } = await onTheWay();
+    expect(await offeredTo()).toBe(nearest);
+  });
+});
+
 describe('Batching two orders on one route', () => {
+  beforeAll(() => { env.ENABLE_BATCHING = 'true'; });
+  afterAll(() => { env.ENABLE_BATCHING = 'false'; });
   beforeEach(clearDatabase);
 
   it('knows whether two deliveries lie on one route', () => {

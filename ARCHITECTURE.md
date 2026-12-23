@@ -99,7 +99,8 @@ seconds, has a free slot and has not had this order before. The search starts at
 each retry up to 10 km. The reservation repeats these conditions inside the transaction, because the
 rider may have changed since the search.
 
-**Two orders on one route.** Before asking the nearest rider, dispatch looks for one who already collects an
+**Two orders on one route (off by default).** The brief asks for the nearest available rider, so that is what
+dispatch does. With `ENABLE_BATCHING=true` there is one exception: before asking the nearest rider, it looks for one who already collects an
 order for the same trip (`batching.ts`). That rider is asked first when all of these hold:
 
 - They have exactly one unfinished order, from the same restaurant, and have not picked it up yet.

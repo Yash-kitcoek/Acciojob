@@ -35,8 +35,9 @@ export class OfferService {
   private openOffersReadAt = 0;
   
   /**
-   * Offers a ready order to the nearest eligible rider who has not had a turn yet, or to one
-   * slightly farther away who already collects an order for the same route (batching.ts).
+   * Offers a ready order to the nearest eligible rider who has not had a turn yet.
+   * With ENABLE_BATCHING, one slightly farther away who already collects an order for the same
+   * route is asked first (batching.ts).
    * Safe to run any number of times at once: at most one live offer can exist per order.
    */
   async dispatchOrder(orderId: string, attemptNo = 1): Promise<DispatchResult> {
@@ -62,7 +63,8 @@ export class OfferService {
       radius,
       alreadyOffered
     );
-    const onRoute = candidates.length > 1 ? await findRidersOnRoute(order, candidates) : new Set<string>();
+    const batching = env.ENABLE_BATCHING === 'true' && candidates.length > 1;
+    const onRoute = batching ? await findRidersOnRoute(order, candidates) : new Set<string>();
     const tried: ICandidate[] = [];
     const record = () =>
       auditService.recordSearch({

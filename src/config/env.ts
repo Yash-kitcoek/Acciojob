@@ -48,6 +48,7 @@ export const envSchema = z.object({
   SUPPORT_AI_DAILY_LIMIT: zeroOrMore.default(200),
   SUPPORT_AI_TIMEOUT_SECONDS: positive.default(25),
   PREPARATION_THRESHOLD_MINUTES: positive.default(20),
+  ENABLE_BATCHING: z.enum(['true', 'false']).default('false'),
   ENABLE_EVAL_ACTORS: z.enum(['true', 'false']).default('false'),
   DEMO_MODE: z.enum(['true', 'false']).default('false'),
   RATE_LIMIT_AUTH_FAILURES: positive.default(300),

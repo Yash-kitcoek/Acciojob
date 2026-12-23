@@ -30,7 +30,7 @@ visit after 15 idle minutes takes about a minute.
 | Rider offer notifications (SSE) | Implemented and tested |
 | Operations metrics and page, with a check that every reserved slot adds up | Implemented and tested |
 | Full 300-order load on the live site | Partly: works with 0.5 CPU, not on the free plan's 0.1 |
-| Batching two orders on one route to one rider (bonus) | Implemented and tested |
+| Batching two orders on one route to one rider (bonus) | Implemented and tested, off by default: the nearest rider comes first |
 | Surge-aware assignment (bonus) | Not implemented |
 
 ## API
@@ -130,6 +130,7 @@ npm run build && npm start
 | `ENABLE_EVAL_ACTORS` | `true` turns on `POST /api/eval/actors`, which hands out tokens |
 | `DEMO_MODE` | `true` serves the site and `/api/demo` |
 | `SUPPORT_AI_API_KEY` | Optional, a Gemini key by default. Without it, support answers are built from recorded data only |
+| `ENABLE_BATCHING` | `true` may ask a rider up to 500 m farther than the nearest, to batch two orders. Off by default |
 | `LOCATION_TTL_SECONDS`, `OFFER_TTL_SECONDS` | 60 and 30, as the brief requires |
 
 `npm run db:seed` adds three fixed riders, a restaurant and an order. It deletes nothing and refuses a
@@ -143,7 +144,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **158 of 158 passed** in 24
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **159 of 159 passed** in 32
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
@@ -231,7 +232,7 @@ used about 150 MB of memory in the containers.
 ## Known limitations
 
 - AI answers took 2 to 9 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
-- For the second of two batched orders the ETA leaves out the first stop, at most 1 km.
+- With `ENABLE_BATCHING=true`, for the second of two batched orders the ETA leaves out the first stop, at most 1 km.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
 - Support answers are fixed English sentences chosen by the AI, so they are never wrong about the order but less conversational, and a question in Hindi is answered in English.
