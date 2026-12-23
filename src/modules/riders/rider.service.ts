@@ -39,8 +39,8 @@ export class RiderService {
   }
   
   /**
-   * Saves the position unless a newer one is stored or it is itself 60 seconds old. Returns
-   * whether it was saved.
+   * Saves the position if it is newer than the stored one and less than 60 seconds old. Returns
+   * whether it is stored now, so a phone that repeats a ping gets the same answer again.
    *
    * lastPingAt is the earlier of the phone's time and the server's. So a fast phone clock cannot
    * keep a silent rider online, and a position that was delayed on the way counts from when it was
@@ -53,8 +53,9 @@ export class RiderService {
     }
     
     const lastPingAt = new Date(Math.min(recordedAt.getTime(), Date.now()));
-    const rider = isFresh({ lastPingAt }) && await Rider.findOneAndUpdate(
-      { _id: riderId, $or: [{ recordedAt: null }, { recordedAt: { $lte: recordedAt } }] },
+    const fresh = isFresh({ lastPingAt });
+    const rider = fresh && await Rider.findOneAndUpdate(
+      { _id: riderId, $or: [{ recordedAt: null }, { recordedAt: { $lt: recordedAt } }] },
       { location: { type: 'Point', coordinates: [lng, lat] }, recordedAt, lastPingAt }
     )
       .select('availableCapacityUnits totalCapacityUnits isOnline lastPingAt')
@@ -64,7 +65,8 @@ export class RiderService {
       if (!(await Rider.exists({ _id: riderId }))) {
         throw new NotFoundError('Rider');
       }
-      return false;
+      const coordinates: [number, number] = [lng, lat];
+      return fresh && Boolean(await Rider.exists({ _id: riderId, recordedAt, 'location.coordinates': coordinates }));
     }
     
     // This is the rider before the ping, so it shows whether the ping ended a silence
