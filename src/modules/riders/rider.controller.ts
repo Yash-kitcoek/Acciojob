@@ -1,5 +1,5 @@
 import { Response, NextFunction } from 'express';
-import { IRider, onlineCutoff } from './rider.model';
+import { IRider, isFresh } from './rider.model';
 import { riderService } from './rider.service';
 import { AuthRequest } from '../../middleware/auth';
 import { trackingHub } from '../tracking/tracking.hub';
@@ -7,7 +7,7 @@ import { offerService } from '../dispatch/offer.service';
 
 /** What dispatch sees: a rider who switched on but fell silent for 60 seconds is offline. */
 const statusOf = (rider: IRider) =>
-  rider.isOnline && rider.lastPingAt > onlineCutoff() ? 'ONLINE' : 'OFFLINE';
+  rider.isOnline && isFresh(rider) ? 'ONLINE' : 'OFFLINE';
 
 export class RiderController {
   async updateAvailability(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -36,7 +36,7 @@ export class RiderController {
       const receivedAt = new Date();
       const recordedAt = timestamp ? new Date(timestamp) : receivedAt;
       
-      // accepted is false when a newer ping was already stored
+      // accepted is false for a position that is older than the stored one, or 60 seconds old
       const accepted = await riderService.updateLocation(req.params.id, lng, lat, recordedAt);
       res.json({ accepted, received_at: receivedAt });
     } catch (error) {

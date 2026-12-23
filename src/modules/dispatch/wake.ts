@@ -6,7 +6,7 @@ import { Rider } from '../riders/rider.model';
 import { dispatchJobId, dispatchQueue } from './queue';
 
 const EARTH_RADIUS_METERS = 6378100;
-const MAX_ORDERS = 20;
+const MAX_ORDERS = 20; // the oldest; any others search again by themselves within 30 seconds
 
 /**
  * A rider just became free: orders near them that found nobody search again now instead of after
@@ -16,7 +16,7 @@ const MAX_ORDERS = 20;
 export async function wakeOrdersNear(riderId: string): Promise<void> {
   try {
     const rider = await Rider.findById(riderId).select('location').lean();
-    if (!rider) return;
+    if (!rider?.location) return;
     const orders = await Order.find({
       status: OrderStatus.READY,
       assignedRiderId: null,

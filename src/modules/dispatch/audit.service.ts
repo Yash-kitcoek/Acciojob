@@ -1,5 +1,5 @@
 import { logger } from '../../shared/logger';
-import { onlineCutoff } from '../riders/rider.model';
+import { isFresh } from '../riders/rider.model';
 import { riderService } from '../riders/rider.service';
 import { CandidateReason, DispatchAttempt, ICandidate, IDispatchAttempt, LostOffer } from './dispatch-attempt.model';
 
@@ -14,7 +14,7 @@ interface Search {
   waitedMs?: number;
 }
 
-const MAX_SKIPPED = 10;
+const MAX_SKIPPED = 10; // the nearest ones; more would make every record of a busy area large
 
 /**
  * Records why each rider was chosen or passed over. Runs after the offer is committed and never
@@ -40,7 +40,7 @@ export class AuditService {
         });
         if (search.alreadyOffered.includes(rider.id)) return skip('ALREADY_OFFERED');
         if (!rider.isOnline) return skip('OFFLINE');
-        if (rider.lastPingAt <= onlineCutoff()) return skip('STALE_LOCATION');
+        if (!isFresh(rider)) return skip('STALE_LOCATION');
         if (rider.availableCapacityUnits < search.requiredUnits) return skip('INSUFFICIENT_CAPACITY');
         return skip('RESERVATION_CONFLICT'); // became free only after the search
       });

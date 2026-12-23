@@ -148,11 +148,21 @@ export class OfferService {
   /**
    * The only way an order gets a rider. Accept, expiry, cancel and going offline all change the
    * same offer document from PENDING, so exactly one of them wins however close they run.
-   * A rider who only stopped pinging may still accept in time: accepting is itself a sign of life.
+   * A rider silent for 60 seconds is offline, so their accept is refused and the order moves on.
    */
   async acceptOffer(offerId: string, riderId: string): Promise<IOffer> {
-    const offer = await mongoose.connection.transaction(async (session) => {
+    const { offer, lost } = await mongoose.connection.transaction(async (session) => {
       const now = new Date();
+      if (!(await Rider.exists({ _id: riderId, lastPingAt: { $gt: onlineCutoff() } }).session(session))) {
+        const lost = await Offer.findOne({
+          _id: offerId, riderId, status: OfferStatus.PENDING, expiresAt: { $gt: now },
+        }).session(session);
+        if (lost) {
+          await this.passOn(offerId, lost.orderId, OfferStatus.CANCELLED, session);
+          return { lost }; // an error thrown here would undo it
+        }
+      }
+      
       const offer = await Offer.findOneAndUpdate(
         { _id: offerId, riderId, status: OfferStatus.PENDING, expiresAt: { $gt: now } },
         { status: OfferStatus.ACCEPTED, respondedAt: now },
@@ -174,10 +184,14 @@ export class OfferService {
       
       // The slot reserved by the offer now belongs to the assignment
       await Assignment.create([{ orderId, riderId, reservedUnits }], { session });
-      return offer!;
+      return { offer: offer! };
     });
     
     this.offersChanged(riderId);
+    if (lost) {
+      await auditService.recordLostOffer(lost.orderId, riderId, 'RIDER_WENT_OFFLINE');
+      throw new ConflictError('No location for 60 seconds, so you are offline and lost this offer', 'RIDER_OFFLINE');
+    }
     logger.info('Offer accepted', { orderId: offer.orderId, riderId, offerId });
     trackingHub.orderChanged(offer.orderId);
     return offer;

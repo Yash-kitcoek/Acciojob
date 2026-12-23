@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { onlineCutoff, Rider, IRider } from './rider.model';
+import { IRider, isFresh, onlineCutoff, Rider } from './rider.model';
 import { Order } from '../orders/order.model';
 import { wakeOrdersNear } from '../dispatch/wake';
 import { trackingHub } from '../tracking/tracking.hub';
@@ -39,11 +39,12 @@ export class RiderService {
   }
   
   /**
-   * Saves the ping unless a newer one is already stored. Returns whether it was saved.
+   * Saves the position unless a newer one is stored or it is itself 60 seconds old. Returns
+   * whether it was saved.
    *
-   * The phone's clock only puts pings in order. Being online depends on when the server heard from
-   * the rider, so a wrong clock can neither keep a silent rider online nor drop an active one.
-   * After 60 seconds of silence any ping counts, so a clock that was set back recovers by itself.
+   * lastPingAt is the earlier of the phone's time and the server's. So a fast phone clock cannot
+   * keep a silent rider online, and a position that was delayed on the way counts from when it was
+   * taken. Nothing stored is ever more than 30 seconds ahead, so no clock can lock a rider out.
    */
   async updateLocation(riderId: string, lng: number, lat: number, recordedAt: Date): Promise<boolean> {
     // Reject future timestamps beyond allowed clock skew
@@ -51,16 +52,10 @@ export class RiderService {
       throw new ValidationError('Location timestamp is too far in the future');
     }
     
-    const rider = await Rider.findOneAndUpdate(
-      {
-        _id: riderId,
-        $or: [
-          { recordedAt: null },
-          { recordedAt: { $lte: recordedAt } },
-          { lastPingAt: { $lte: onlineCutoff() } },
-        ],
-      },
-      { location: { type: 'Point', coordinates: [lng, lat] }, recordedAt, lastPingAt: new Date() }
+    const lastPingAt = new Date(Math.min(recordedAt.getTime(), Date.now()));
+    const rider = isFresh({ lastPingAt }) && await Rider.findOneAndUpdate(
+      { _id: riderId, $or: [{ recordedAt: null }, { recordedAt: { $lte: recordedAt } }] },
+      { location: { type: 'Point', coordinates: [lng, lat] }, recordedAt, lastPingAt }
     )
       .select('availableCapacityUnits totalCapacityUnits isOnline lastPingAt')
       .lean();
@@ -73,7 +68,7 @@ export class RiderService {
     }
     
     // This is the rider before the ping, so it shows whether the ping ended a silence
-    if (rider.isOnline && rider.lastPingAt <= onlineCutoff()) void wakeOrdersNear(riderId);
+    if (rider.isOnline && !isFresh(rider)) void wakeOrdersNear(riderId);
     
     // A rider with every slot free carries nothing, so nobody is watching them
     if (rider.availableCapacityUnits < rider.totalCapacityUnits) {

@@ -2,40 +2,42 @@ import mongoose, { Schema, Document } from 'mongoose';
 import { env } from '../../config/env';
 import { GeoPoint } from '../../shared/types';
 
-/** Riders last heard from at or before this moment, 60 seconds ago, are offline. */
+/** A rider whose last position is from this moment, 60 seconds ago, or earlier is offline. */
 export const onlineCutoff = () => new Date(Date.now() - env.LOCATION_TTL_SECONDS * 1000);
+
+export const isFresh = (rider: Pick<IRider, 'lastPingAt'>) =>
+  rider.lastPingAt !== undefined && rider.lastPingAt > onlineCutoff();
 
 export interface IRider extends Document {
   id: string;
   name: string;
   phoneNumber: string;
   isOnline: boolean;
-  location: GeoPoint;
-  lastPingAt: Date; // when the server last saved a ping; decides who is online
-  recordedAt?: Date; // the phone's own time for that ping; only puts pings in order
+  // Both are missing until the first ping, so a rider without a position never matches a search
+  location?: GeoPoint;
+  lastPingAt?: Date; // when that position was taken, never later than it arrived; decides who is online
+  recordedAt?: Date; // the phone's own time for it, up to 30 s ahead; only puts pings in order
   totalCapacityUnits: number;
   availableCapacityUnits: number;
   createdAt: Date;
   updatedAt: Date;
 }
 
+const pointSchema = new Schema<GeoPoint>(
+  {
+    type: { type: String, enum: ['Point'], required: true },
+    coordinates: { type: [Number], required: true },
+  },
+  { _id: false }
+);
+
 const riderSchema = new Schema<IRider>(
   {
     name: { type: String, required: true },
     phoneNumber: { type: String, required: true, unique: true },
     isOnline: { type: Boolean, default: false, index: true },
-    location: {
-      type: {
-        type: String,
-        enum: ['Point'],
-        default: 'Point',
-      },
-      coordinates: {
-        type: [Number],
-        default: [0, 0],
-      },
-    },
-    lastPingAt: { type: Date, default: Date.now, index: true },
+    location: { type: pointSchema },
+    lastPingAt: { type: Date, index: true },
     recordedAt: { type: Date },
     totalCapacityUnits: { type: Number, required: true, default: 5, min: 1 },
     availableCapacityUnits: { type: Number, required: true, default: 5, min: 0 },

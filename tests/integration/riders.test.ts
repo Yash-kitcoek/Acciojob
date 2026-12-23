@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { createApp } from '../../src/app';
@@ -8,8 +8,9 @@ import { Offer } from '../../src/modules/dispatch/offer.model';
 import { offerService } from '../../src/modules/dispatch/offer.service';
 import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
-import { EventType } from '../../src/shared/types';
-import { clearDatabase, createOrder, createRider, token } from '../helpers';
+import { riderService } from '../../src/modules/riders/rider.service';
+import { EventType, OfferStatus } from '../../src/shared/types';
+import { clearDatabase, createOrder, createRider, PICKUP, token } from '../helpers';
 
 const app = createApp();
 const as = (riderId: string) => `Bearer ${token('rider', riderId)}`;
@@ -106,12 +107,21 @@ describe('Rider offers', () => {
     expect((await offerService.dispatchOrder(order.id)).offer!.riderId).toBe(second.id);
   });
 
-  it('lets a rider who only stopped pinging accept in time, but offers them nothing new', async () => {
+  it('refuses a rider who has been silent for 60 seconds, frees the slot once and moves the order on', async () => {
     const rider = await createRider();
-    const { offer } = await offerService.dispatchOrder((await createOrder()).id);
-    await Rider.updateOne({ _id: rider.id }, { lastPingAt: new Date(Date.now() - 61000) });
-    expect((await post(`/api/riders/${rider.id}/offers/${offer!.id}/accept`, as(rider.id))).status).toBe(200);
-    expect((await offerService.dispatchOrder((await createOrder()).id)).offer).toBeUndefined();
+    const next = await createRider({ location: { type: 'Point', coordinates: [73.86, 18.52] } });
+    const order = await createOrder();
+    const { offer } = await offerService.dispatchOrder(order.id);
+    await Rider.updateOne({ _id: rider.id }, { lastPingAt: new Date(Date.now() - 60000) });
+
+    const path = `/api/riders/${rider.id}/offers/${offer!.id}/accept`;
+    const taps = await Promise.all(Array.from({ length: 10 }, () => post(path, as(rider.id))));
+    expect(taps.map((r) => r.status)).toEqual(Array(10).fill(409));
+    expect(taps.filter((r) => r.body.error.code === 'RIDER_OFFLINE')).toHaveLength(1);
+    expect(await Assignment.countDocuments()).toBe(0);
+    expect((await Rider.findById(rider.id))!.availableCapacityUnits).toBe(5);
+    expect(await OutboxEvent.countDocuments({ aggregateId: order.id, eventType: EventType.RIDER_WENT_OFFLINE })).toBe(1);
+    expect((await offerService.dispatchOrder(order.id)).offer!.riderId).toBe(next.id);
   });
 
   it("keeps riders out of each other's offers", async () => {
@@ -141,28 +151,85 @@ describe('Rider location', () => {
     expect((await offerService.dispatchOrder(order.id)).offer).toMatchObject({ riderId: rider.id });
   });
 
-  it('counts 60 seconds from when the server heard the rider, not from the phone clock', async () => {
-    const online = async (id: string) => (await get('/api/riders/me', as(id))).body.status;
-    const ping = (id: string, seconds: number, lat = 18.5) =>
-      post(`/api/riders/${id}/location`, as(id), { lat, lng: 73.8, timestamp: Date.now() + seconds * 1000 });
-    const silentFor = (id: string, ms: number) =>
-      Rider.updateOne({ _id: id }, { lastPingAt: new Date(Date.now() - ms) });
+  describe('with a fixed clock', () => {
+    const NOW = Date.now();
+    const at = (ms: number) => vi.setSystemTime(NOW + ms);
+    const ping = async (id: string, takenAt: number, lat = 18.5204) =>
+      (await post(`/api/riders/${id}/location`, as(id), { lat, lng: 73.8567, timestamp: NOW + takenAt })).body.accepted;
+    const eligible = async () => (await riderService.findNearbyEligibleRiders(PICKUP, 1, 3000, [])).length === 1;
+    const latitude = async (id: string) => (await Rider.findById(id))!.location!.coordinates[1];
 
-    const fast = (await createRider()).id;
-    expect((await ping(fast, 29)).body.accepted).toBe(true);
-    expect((await Rider.findById(fast))!.lastPingAt.getTime()).toBeLessThanOrEqual(Date.now());
-    await silentFor(fast, 59000);
-    expect(await online(fast)).toBe('ONLINE');
-    await silentFor(fast, 60000);
-    expect(await online(fast)).toBe('OFFLINE');
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }); });
+    afterEach(() => { vi.useRealTimers(); });
 
-    const slow = (await createRider()).id;
-    for (const seconds of [-120, -115, -110]) expect((await ping(slow, seconds)).body.accepted).toBe(true);
-    // A clock set back by an hour is ignored at first, then recovers once the rider counts as offline
-    expect((await ping(slow, -3600, 19)).body.accepted).toBe(false);
-    await silentFor(slow, 60000);
-    expect((await ping(slow, -3595, 19)).body.accepted).toBe(true);
-    expect(await online(slow)).toBe('ONLINE');
+    it('goes offline exactly 60 seconds after the last position', async () => {
+      const { id } = await createRider({ lastPingAt: new Date(NOW) });
+      for (const [ms, online] of [[59999, true], [60000, false], [60001, false]] as const) {
+        at(ms);
+        expect(await eligible()).toBe(online);
+        expect((await get('/api/riders/me', as(id))).body.status).toBe(online ? 'ONLINE' : 'OFFLINE');
+      }
+    });
+
+    it('does not bring a rider back with an old position, only with a fresh one', async () => {
+      const { id } = await createRider({ lastPingAt: new Date(NOW), recordedAt: new Date(NOW) });
+      at(61000);
+      expect(await ping(id, -5000, 10)).toBe(false); // older than the stored one
+      expect(await ping(id, 1000, 10)).toBe(false); // newer, but 60 seconds old
+      expect(await latitude(id)).toBe(18.5204);
+      expect(await eligible()).toBe(false);
+      expect(await ping(id, 60500)).toBe(true);
+      expect(await eligible()).toBe(true);
+    });
+
+    it('counts a delayed position from when it was taken, not from when it arrived', async () => {
+      const { id } = await createRider({ lastPingAt: new Date(NOW - 90000) });
+      expect(await ping(id, -50000)).toBe(true);
+      expect(await eligible()).toBe(true);
+      at(10000);
+      expect(await eligible()).toBe(false);
+    });
+
+    it('lets a wrong phone clock neither extend presence nor lock the rider out', async () => {
+      const { id } = await createRider();
+      expect(await ping(id, 30001)).toBeUndefined(); // 400
+      expect(await ping(id, 30000)).toBe(true);
+      expect(await ping(id, 20000, 10)).toBe(false); // late packet
+      at(59999);
+      expect(await eligible()).toBe(true);
+      at(60000);
+      expect(await eligible()).toBe(false);
+      // Set back by an hour: ignored until the clock is right again, or no timestamp is sent
+      expect(await ping(id, 60000 - 3600000, 10)).toBe(false);
+      expect(await ping(id, 60000)).toBe(true);
+      expect(await eligible()).toBe(true);
+    });
+  });
+
+  it('offers nothing to a rider who is switched on but never sent a position', async () => {
+    const rider = await Rider.create({ name: 'New', phoneNumber: 'new-1' });
+    const order = await createOrder({ restaurantLocation: { type: 'Point', coordinates: [0, 0] } });
+    const on = await request(app).patch('/api/riders/me/availability').set('Authorization', as(rider.id)).send({ isOnline: true });
+    expect(on.body.status).toBe('OFFLINE');
+    const ping = (lat: number) => post(`/api/riders/${rider.id}/location`, as(rider.id), { lat, lng: 0 });
+
+    expect((await offerService.dispatchOrder(order.id)).offer).toBeUndefined();
+    expect((await ping(91)).status).toBe(400);
+    expect((await offerService.dispatchOrder(order.id)).offer).toBeUndefined();
+    expect((await ping(0.001)).body.accepted).toBe(true);
+    expect((await offerService.dispatchOrder(order.id)).offer).toMatchObject({ riderId: rider.id });
+  });
+
+  it('keeps slots right when pings and dispatch hit one rider together', async () => {
+    const rider = await createRider();
+    const orders = await Promise.all(Array.from({ length: 8 }, () => createOrder()));
+    await Promise.all([
+      ...orders.map((o) => offerService.dispatchOrder(o.id)),
+      ...Array.from({ length: 20 }, () => post(`/api/riders/${rider.id}/location`, as(rider.id), { lat: 18.5204, lng: 73.8567 })),
+    ]);
+    const open = await Offer.countDocuments({ status: OfferStatus.PENDING });
+    expect(open).toBeGreaterThan(0);
+    expect((await Rider.findById(rider.id))!.availableCapacityUnits).toBe(5 - open);
   });
 
   it('validates pings, allows only the rider, and ignores out-of-order ones', async () => {
@@ -181,6 +248,6 @@ describe('Rider location', () => {
     // Unix seconds work too
     const old = Math.floor(Date.now() / 1000) - 60;
     expect((await ping({ lat: 10, lng: 70, timestamp: old })).body.accepted).toBe(false);
-    expect([...(await Rider.findById(rider.id))!.location.coordinates]).toEqual([73.9, 18.6]);
+    expect([...(await Rider.findById(rider.id))!.location!.coordinates]).toEqual([73.9, 18.6]);
   });
 });

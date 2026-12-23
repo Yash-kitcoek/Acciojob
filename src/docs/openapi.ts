@@ -231,7 +231,7 @@ export const openapi = {
         tags: ['Riders'],
         summary: 'Send a location ping, every 5 seconds',
         description:
-          'A rider silent for 60 seconds is offline and gets no offers. `accepted` is false when a newer ping was already stored.',
+          'A rider silent for 60 seconds is offline and gets no offers. `accepted` is false, and nothing changes, when a newer position is stored or this one is 60 seconds old.',
         parameters: [pathParam('id')],
         ...body(
           object({
@@ -267,7 +267,7 @@ export const openapi = {
       post: {
         tags: ['Riders'],
         summary: 'Accept an offer within 30 seconds',
-        description: 'Late or repeated accepts return 409 (`OFFER_EXPIRED`, `OFFER_NOT_PENDING`).',
+        description: 'Late or repeated accepts return 409 (`OFFER_EXPIRED`, `OFFER_NOT_PENDING`). So does an accept after 60 seconds without a location (`RIDER_OFFLINE`); the order then goes to the next rider.',
         parameters: [pathParam('id'), pathParam('offerId')],
         ...responses(200, 'Accepted', object({ offer_id: id, order_id: id, status: string }), [400, 401, 403, 404, 409]),
       },
