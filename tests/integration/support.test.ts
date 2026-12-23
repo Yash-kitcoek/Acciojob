@@ -194,9 +194,11 @@ describe('Support with an AI provider', () => {
     await createRider();
     const order = await createOrder();
     await dispatchAndAccept(order.id);
-    for (const name of ['get_order_details', 'get_order_tracking', 'get_dispatch_status', 'classify_delay_reason']) replies.push(callTool(name));
-    replies.push(choose('STATUS'));
-    expect((await ask(order.id, 'Where is my order?')).body.source).toBe('ai');
+    const names = ['get_order_details', 'get_order_tracking', 'get_dispatch_status', 'classify_delay_reason'];
+    const tool_calls = names.map((name) => ({ id: name, type: 'function', function: { name, arguments: '{}' } }));
+    replies.push(reply({ role: 'assistant', content: null, tool_calls }, 'tool_calls'), choose('STATUS'));
+    expect((await ask(order.id, 'Where is my order?')).body.tools_called).toEqual(names);
+    expect(JSON.stringify(requests)).toContain('distance_km');
     expect(JSON.stringify(requests)).not.toMatch(/customer-1|18\.5|73\.8/);
   });
 
