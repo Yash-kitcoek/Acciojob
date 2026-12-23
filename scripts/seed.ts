@@ -1,5 +1,4 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
 import { Rider } from '../src/modules/riders/rider.model';
 import { Restaurant } from '../src/modules/restaurants/restaurant.model';
 import { Order } from '../src/modules/orders/order.model';
@@ -27,14 +26,12 @@ async function seed() {
     logger.info('Cleared existing data');
     
     // Create demo riders
-    const passwordHash = await bcrypt.hash('demo123', 10);
     
     const riders = await Rider.create([
       {
         _id: new mongoose.Types.ObjectId('673d4f8e1234567890abcd01'),
         name: 'John Rider',
         phoneNumber: '+919876543210',
-        passwordHash,
         isOnline: true,
         location: {
           type: 'Point',
@@ -48,7 +45,6 @@ async function seed() {
         _id: new mongoose.Types.ObjectId('673d4f8e1234567890abcd02'),
         name: 'Sarah Rider',
         phoneNumber: '+919876543211',
-        passwordHash,
         isOnline: true,
         location: {
           type: 'Point',
@@ -62,7 +58,6 @@ async function seed() {
         _id: new mongoose.Types.ObjectId('673d4f8e1234567890abcd03'),
         name: 'Mike Rider',
         phoneNumber: '+919876543212',
-        passwordHash,
         isOnline: false,
         location: {
           type: 'Point',
@@ -103,7 +98,6 @@ async function seed() {
     logger.info('Rider IDs:');
     riders.forEach((r) => logger.info(`  - ${r._id} (${r.name}, online: ${r.isOnline})`));
     logger.info(`\nOrder ID: ${order._id}`);
-    logger.info(`Phone: +919876543210, Password: demo123`);
     
     await mongoose.disconnect();
     process.exit(0);

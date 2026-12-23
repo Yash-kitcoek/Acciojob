@@ -73,7 +73,6 @@ export class DemoService {
       RIDERS.map((rider) => ({
         name: rider.name,
         phoneNumber: `${prefix}${randomUUID()}`,
-        passwordHash: 'demo-no-login',
         isOnline: rider.isOnline,
         location: geo(offsetBy(center, rider.offset)),
         lastPingAt: new Date(Date.now() - (rider.stale ? 10 * 60 * 1000 : 0)),
@@ -144,7 +143,6 @@ export class DemoService {
       Rider.create({
         name: 'Race rider',
         phoneNumber: `${owner}-${units}`,
-        passwordHash: 'demo-no-login',
         isOnline: true,
         location: geo(site),
         lastPingAt: new Date(),

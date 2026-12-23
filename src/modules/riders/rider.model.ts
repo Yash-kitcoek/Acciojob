@@ -1,11 +1,14 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import { env } from '../../config/env';
 import { GeoPoint } from '../../shared/types';
+
+/** Riders last heard from at or before this moment, 60 seconds ago, are offline. */
+export const onlineCutoff = () => new Date(Date.now() - env.LOCATION_TTL_SECONDS * 1000);
 
 export interface IRider extends Document {
   id: string;
   name: string;
   phoneNumber: string;
-  passwordHash: string;
   isOnline: boolean;
   location: GeoPoint;
   lastPingAt: Date;
@@ -19,7 +22,6 @@ const riderSchema = new Schema<IRider>(
   {
     name: { type: String, required: true },
     phoneNumber: { type: String, required: true, unique: true },
-    passwordHash: { type: String, required: true },
     isOnline: { type: Boolean, default: false, index: true },
     location: {
       type: {

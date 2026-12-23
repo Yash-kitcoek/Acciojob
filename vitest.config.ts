@@ -9,7 +9,6 @@ export default defineConfig({
     hookTimeout: 30000,
     // Each worker has its own database (tests/isolate.ts); four is safe for local MongoDB
     maxWorkers: 4,
-    minWorkers: 1,
     env: {
       NODE_ENV: 'test',
       JWT_SECRET: 'test-only-secret-that-is-at-least-32-chars',

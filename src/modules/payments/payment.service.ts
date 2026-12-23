@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { env } from '../../config/env';
-import { AppError, ConflictError, NotFoundError, ValidationError } from '../../shared/errors';
+import { AppError, ConflictError, isDuplicateKey, NotFoundError, ValidationError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { OrderStatus, PaymentStatus } from '../../shared/types';
 import { Order } from '../orders/order.model';
@@ -97,8 +97,8 @@ export class PaymentService {
         order.paymentStatus = PaymentStatus.PAID;
         await order.save({ session });
       });
-    } catch (error: any) {
-      if (error.code === 11000) {
+    } catch (error) {
+      if (isDuplicateKey(error)) {
         throw new ConflictError('This payment event was already processed', 'EVENT_REPLAYED');
       }
       throw error;

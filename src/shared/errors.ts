@@ -10,6 +10,11 @@ export class AppError extends Error {
   }
 }
 
+/** MongoDB's code for breaking a unique index. */
+export function isDuplicateKey(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === 11000;
+}
+
 export class ValidationError extends AppError {
   constructor(message: string) {
     super(message, 400, 'VALIDATION_ERROR');

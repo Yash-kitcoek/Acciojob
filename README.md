@@ -99,10 +99,11 @@ cp .env.example .env     # then set JWT_SECRET and PAYMENT_WEBHOOK_SECRET
 ```
 
 Run the three processes in separate terminals: `npm run dev:api`, `npm run dev:worker` and
-`npm run dev:publisher`. Or run all of them with the demo site on http://localhost:4100:
+`npm run dev:publisher`. Or set `DEMO_MODE=true` and `ENABLE_EVAL_ACTORS=true` in `.env` and run all of
+them, with the demo site, on http://localhost:4000:
 
 ```bash
-npm run build && node --env-file=.env.demo dist/all.js
+npm run build && npm start
 ```
 
 [.env.example](./.env.example) lists every setting with placeholders. The important ones:

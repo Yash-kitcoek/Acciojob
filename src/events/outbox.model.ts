@@ -2,9 +2,10 @@ import mongoose, { Schema, Document } from 'mongoose';
 import { OutboxEventStatus, EventType } from '../shared/types';
 
 export interface IOutboxEvent extends Document {
+  id: string;
   aggregateId: string;
   eventType: EventType;
-  payload: Record<string, any>;
+  payload: { orderId: string };
   status: OutboxEventStatus;
   attempts: number;
   createdAt: Date;

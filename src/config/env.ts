@@ -8,7 +8,10 @@ const envSchema = z.object({
   PORT: z.coerce.number().default(4000),
   MONGODB_URI: z.string().min(1),
   REDIS_URL: z.string().min(1),
-  JWT_SECRET: z.string().min(32),
+  JWT_SECRET: z
+    .string()
+    .min(32)
+    .refine((s) => !s.startsWith('replace-with'), 'still has the example value'),
   JWT_ISSUER: z.string().default('tomato-live'),
   JWT_AUDIENCE: z.string().default('tomato-live-clients'),
   JWT_EXPIRES_IN: z.string().default('24h'),

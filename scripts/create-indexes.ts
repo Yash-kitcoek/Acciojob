@@ -30,8 +30,8 @@ async function createIndexes() {
     const riderIndexes = await Rider.listIndexes();
     const assignmentIndexes = await Assignment.listIndexes();
     
-    logger.info('Rider indexes:', riderIndexes.map((i: any) => i.name));
-    logger.info('Assignment indexes:', assignmentIndexes.map((i: any) => i.name));
+    logger.info('Rider indexes:', riderIndexes.map((i) => i.name));
+    logger.info('Assignment indexes:', assignmentIndexes.map((i) => i.name));
     
     await mongoose.disconnect();
     process.exit(0);

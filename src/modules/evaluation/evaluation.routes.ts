@@ -36,7 +36,6 @@ router.post('/actors', validate(seedSchema), async (req, res, next) => {
         times(riders, (i) => ({
           name: `Eval rider ${i + 1}`,
           phoneNumber: `eval-${randomUUID()}`,
-          passwordHash: 'eval-no-login',
           isOnline: true,
           location: nearby(),
           lastPingAt: new Date(),

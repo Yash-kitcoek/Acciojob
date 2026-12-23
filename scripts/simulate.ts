@@ -15,6 +15,18 @@ const NEAR = { lat: 18.5204, lng: 73.8567 };
 const CAPACITY = 2;
 const IGNORE_RATE = 0.03; // offers a rider lets time out, so the next rider must get them
 
+// The parts of the API's answers this script reads
+interface Json {
+  id: string;
+  total: number;
+  status: string;
+  rider_id: string;
+  availableCapacityUnits: number;
+  offers: { offer_id: string; order_id: string }[];
+  riders: Actor[];
+  restaurants: Actor[];
+  customers: Actor[];
+}
 type Actor = { id: string; token: string };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const any = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
@@ -22,7 +34,13 @@ const any = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 const failures: Record<string, number> = {};
 const fail = (what: string) => { failures[what] = (failures[what] ?? 0) + 1; };
 
-async function call(method: string, path: string, token?: string, body?: object | string, headers = {}) {
+async function call(
+  method: string,
+  path: string,
+  token?: string,
+  body?: object | string,
+  headers = {}
+): Promise<{ status: number; body: Partial<Json> }> {
   try {
     const response = await fetch(BASE_URL + path, {
       method,
@@ -34,13 +52,13 @@ async function call(method: string, path: string, token?: string, body?: object 
       signal: AbortSignal.timeout(20000),
       body: typeof body === 'object' ? JSON.stringify(body) : body,
     });
-    const json = await response.json();
+    const json = (await response.json()) as Json;
     const route = path.replace(/[0-9a-f]{24}/g, ':id');
     if (!response.ok && response.status !== 409) fail(`${response.status} ${method} ${route}`);
     return { status: response.status, body: json };
   } catch (error) {
     fail(`network ${(error as Error).message}`);
-    return { status: 0, body: {} as any };
+    return { status: 0, body: {} };
   }
 }
 
@@ -64,6 +82,7 @@ async function placeOrder(customer: Actor, restaurant: Actor): Promise<string | 
     },
     { 'Idempotency-Key': randomUUID() }
   );
+  if (!order.id) return undefined; // counted as a failure already
   const payment = JSON.stringify({
     id: randomUUID(),
     type: 'payment.succeeded',
