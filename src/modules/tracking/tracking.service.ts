@@ -1,5 +1,5 @@
 import { Order } from '../orders/order.model';
-import { Rider } from '../riders/rider.model';
+import { onlineCutoff, Rider } from '../riders/rider.model';
 import { NotFoundError } from '../../shared/errors';
 import { OrderStatus } from '../../shared/types';
 import { env } from '../../config/env';
@@ -35,7 +35,7 @@ export class TrackingService {
     }
     
     const [lng, lat] = rider.location.coordinates;
-    const isStale = Date.now() - rider.lastPingAt.getTime() > env.LOCATION_TTL_SECONDS * 1000;
+    const isStale = rider.lastPingAt <= onlineCutoff();
     // Before pickup the rider still has to go to the restaurant first
     const stops: Coordinates[] =
       order.status === OrderStatus.READY ? [order.restaurantLocation.coordinates] : [];

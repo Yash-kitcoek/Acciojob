@@ -57,7 +57,7 @@ describe('Rider offers', () => {
     mongoose.set('debug', false);
     expect(reads).toBe(1);
     lists.forEach(({ body }, i) =>
-      expect(body.offers.map((o: any) => o.offer_id)).toEqual(i % 2 ? [offerId] : []));
+      expect(body.offers.map((o: { offer_id: string }) => o.offer_id)).toEqual(i % 2 ? [offerId] : []));
   });
 
   it('refuses a late accept even before the expiry job has run', async () => {
@@ -102,6 +102,18 @@ describe('Rider offers', () => {
 
 describe('Rider location', () => {
   beforeEach(clearDatabase);
+
+  it('shows a silent rider as offline and offers again after a fresh ping', async () => {
+    const rider = await createRider({ lastPingAt: new Date(Date.now() - 60000) });
+    const order = await createOrder();
+    const status = async () => (await get('/api/riders/me', as(rider.id))).body.status;
+
+    expect(await status()).toBe('OFFLINE');
+    expect((await offerService.dispatchOrder(order.id)).offer).toBeUndefined();
+    await post(`/api/riders/${rider.id}/location`, as(rider.id), { lat: 18.5204, lng: 73.8567 });
+    expect(await status()).toBe('ONLINE');
+    expect((await offerService.dispatchOrder(order.id)).offer).toMatchObject({ riderId: rider.id });
+  });
 
   it('validates pings, allows only the rider, and ignores out-of-order ones', async () => {
     const rider = await createRider({ lastPingAt: new Date(Date.now() - 10000) });

@@ -1,4 +1,4 @@
-import { Rider, IRider } from './rider.model';
+import { onlineCutoff, Rider, IRider } from './rider.model';
 import { Order } from '../orders/order.model';
 import { trackingHub } from '../tracking/tracking.hub';
 import { OrderStatus } from '../../shared/types';
@@ -87,7 +87,7 @@ export class RiderService {
         },
       },
       isOnline: true,
-      lastPingAt: { $gte: new Date(Date.now() - env.LOCATION_TTL_SECONDS * 1000) },
+      lastPingAt: { $gt: onlineCutoff() },
       availableCapacityUnits: { $gte: requiredCapacity },
     }).limit(env.DISPATCH_MAX_CANDIDATES);
   }

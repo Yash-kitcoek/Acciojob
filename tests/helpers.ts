@@ -27,7 +27,6 @@ export function createRider(overrides: Record<string, unknown> = {}) {
   return Rider.create({
     name: 'Test Rider',
     phoneNumber: `+91${++phone}`,
-    passwordHash: 'hash',
     isOnline: true,
     location: { type: 'Point', coordinates: PICKUP },
     lastPingAt: new Date(),

@@ -24,6 +24,7 @@ export function authenticate(req: AuthRequest, _res: Response, next: NextFunctio
     const token = authHeader.substring(7);
     
     const decoded = jwt.verify(token, secret, {
+      algorithms: ['HS256'],
       issuer: env.JWT_ISSUER,
       audience: env.JWT_AUDIENCE,
     }) as JWTPayload;

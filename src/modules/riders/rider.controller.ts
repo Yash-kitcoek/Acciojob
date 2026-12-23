@@ -1,7 +1,12 @@
 import { Response, NextFunction } from 'express';
+import { IRider, onlineCutoff } from './rider.model';
 import { riderService } from './rider.service';
 import { AuthRequest } from '../../middleware/auth';
 import { offerService } from '../dispatch/offer.service';
+
+/** What dispatch sees: a rider who switched on but fell silent for 60 seconds is offline. */
+const statusOf = (rider: IRider) =>
+  rider.isOnline && rider.lastPingAt > onlineCutoff() ? 'ONLINE' : 'OFFLINE';
 
 export class RiderController {
   async updateAvailability(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -14,6 +19,7 @@ export class RiderController {
       res.json({
         riderId: rider._id,
         isOnline: rider.isOnline,
+        status: statusOf(rider),
         availableCapacityUnits: rider.availableCapacityUnits,
       });
     } catch (error) {
@@ -62,6 +68,7 @@ export class RiderController {
         riderId: rider._id,
         name: rider.name,
         isOnline: rider.isOnline,
+        status: statusOf(rider),
         location: rider.location,
         lastPingAt: rider.lastPingAt,
         totalCapacityUnits: rider.totalCapacityUnits,

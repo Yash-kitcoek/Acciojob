@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env';
 import { errorHandler } from './middleware/error-handler';
+import { requestId } from './middleware/request-id';
 import { apiLimiter, demoLimiter } from './middleware/rate-limit';
 
 // Routes
@@ -22,6 +23,8 @@ export function createApp(): Application {
   
   // One proxy (the hosting platform) sits in front, so req.ip is the real client
   app.set('trust proxy', 1);
+  
+  app.use(requestId);
   
   // Security middleware
   app.use(

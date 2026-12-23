@@ -1,11 +1,11 @@
 import mongoose, { ClientSession } from 'mongoose';
 import { env } from '../../config/env';
 import { OutboxEvent } from '../../events/outbox.model';
-import { ConflictError, NotFoundError } from '../../shared/errors';
+import { ConflictError, isDuplicateKey, NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { DispatchStatus, EventType, OfferStatus, OrderStatus } from '../../shared/types';
 import { IOrder, Order } from '../orders/order.model';
-import { IRider, Rider } from '../riders/rider.model';
+import { IRider, onlineCutoff, Rider } from '../riders/rider.model';
 import { riderService } from '../riders/rider.service';
 import { trackingHub } from '../tracking/tracking.hub';
 import { Assignment } from './assignment.model';
@@ -97,7 +97,7 @@ export class OfferService {
           {
             _id: rider._id,
             isOnline: true,
-            lastPingAt: { $gte: new Date(Date.now() - env.LOCATION_TTL_SECONDS * 1000) },
+            lastPingAt: { $gt: onlineCutoff() },
             availableCapacityUnits: { $gte: order.capacityUnits },
           },
           { $inc: { availableCapacityUnits: -order.capacityUnits } },
@@ -142,8 +142,8 @@ export class OfferService {
         logger.info('Order offered', { orderId: order.id, riderId: rider.id, offerId: offer.id });
         return { offer, reason: 'Offered' };
       });
-    } catch (error: any) {
-      if (error.code === 11000) return { reason: 'Order already has a live offer' };
+    } catch (error) {
+      if (isDuplicateKey(error)) return { reason: 'Order already has a live offer' };
       throw error;
     }
   }
