@@ -99,6 +99,19 @@ seconds, has a free slot and has not had this order before. The search starts at
 each retry up to 10 km. The reservation repeats these conditions inside the transaction, because the
 rider may have changed since the search.
 
+**Two orders on one route.** Before asking the nearest rider, dispatch looks for one who already collects an
+order for the same trip (`batching.ts`). That rider is asked first when all of these hold:
+
+- They have exactly one unfinished order, from the same restaurant, and have not picked it up yet.
+- Delivering both, the nearer first, is at most 1 km longer than delivering the farther one alone.
+- They are at most 500 m farther from the restaurant than the nearest free rider, so food does not wait for a batch.
+- They meet every normal condition: online, seen within 60 seconds, a free slot, not asked before.
+
+This only changes who is asked first. The offer, the reservation and the accept are the same code as for any
+order, so batching cannot cause a double assignment or exceed capacity. If that rider is gone or lets the offer
+expire, the order goes to the nearest one. The audit trail shows `SAME_ROUTE` for the rider asked and
+`BATCH_PREFERRED` for nearer ones. The ETA does not add the other stop, which costs at most 1 km, about 3 minutes.
+
 **No rider.** How an order without a rider is searched for depends on its age:
 
 | Ready for | Searches |

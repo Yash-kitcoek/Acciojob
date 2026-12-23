@@ -31,7 +31,8 @@ covered by an automated test.
 | M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
 | M7 AI support, delay reasons | 10 | Done | |
-| Bonus: rate limiting | | Done | Batching and surge are not implemented |
+| Bonus: rate limiting | | Done | |
+| Bonus: batching two orders on one route | | Done | Surge-aware assignment is not implemented |
 | Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |
 
 ## Simulation

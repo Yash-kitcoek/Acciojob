@@ -49,6 +49,7 @@ async function refresh() {
     fill('orders', ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED'].map((s) => [s, day.orders[s] ?? 0]));
     fill('offers', [
       ['Offers open', day.offers.PENDING ?? 0],
+      ['Offers of a second order on the same route', day.batched_offers],
       ['Offers accepted', day.offers.ACCEPTED ?? 0],
       ['Offers expired', day.offers.EXPIRED ?? 0],
       ['Riders online', now.riders_online],

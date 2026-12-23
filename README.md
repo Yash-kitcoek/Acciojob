@@ -30,7 +30,8 @@ visit after 15 idle minutes takes about a minute.
 | Rider offer notifications (SSE) | Implemented and tested |
 | Operations metrics and page, with a check that every reserved slot adds up | Implemented and tested |
 | Full 300-order load on the live site | Partly: works with 0.5 CPU, not on the free plan's 0.1 |
-| Batching two orders, surge-aware assignment (bonus) | Not implemented |
+| Batching two orders on one route to one rider (bonus) | Implemented and tested |
+| Surge-aware assignment (bonus) | Not implemented |
 
 ## API
 
@@ -142,7 +143,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **153 of 153 passed** in 33
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **158 of 158 passed** in 24
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
@@ -223,11 +224,13 @@ used about 150 MB of memory in the containers.
 | 23 Dec 2026 | Claude Code | Reliability: offline riders, server-clock presence, tracking recovery, AI facts, slot ledger, wake-up, CI | Failing test first for each defect, real Redis outage, 300-order simulation | Pending author review |
 | 23 Dec 2026 | Claude Code | Third audit: old and missing positions, strict 60-second rule on accept, assignment checks, demo cleanup, settings checks, simulator timing | Failing test first for each defect, 300-order simulation | Pending author review |
 | 23 Dec 2026 | Claude Code | Fourth audit: orders stranded after an hour, repeated GPS times, online check on accept, run-only simulator numbers, metrics | Failing test first for each defect, CPU profile, 300-order simulation | Pending author review |
+| 23 Dec 2026 | Claude Code | Batching two orders on one route | Tests for each condition and for parallel dispatch, 300-order simulation | Pending author review |
 | 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
 ## Known limitations
 
 - AI answers took 2 to 9 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
+- For the second of two batched orders the ETA leaves out the first stop, at most 1 km.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
 - Support answers are fixed English sentences chosen by the AI, so they are never wrong about the order but less conversational, and a question in Hindi is answered in English.

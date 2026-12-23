@@ -33,7 +33,7 @@ interface Json {
   all_time: Record<string, number>;
   now: Record<string, number>;
   commit: string;
-  decisions: { waited_ms: number | null }[];
+  decisions: { waited_ms: number | null; candidates: { reason: string }[] }[];
   offers: { offer_id: string; order_id: string }[];
   riders: Actor[];
   restaurants: Actor[];
@@ -243,11 +243,13 @@ async function main() {
   );
   // The server's own time from ready to first offer, for the orders of this run only
   const offerWaits: number[] = [];
+  let batchedOffers = 0;
   await Promise.all(
     [...restaurants].map(async ([id, restaurant]) => {
       const { body } = await call('GET', `/api/orders/${id}/dispatch`, restaurant.token);
       const first = body.decisions?.find((d) => d.waited_ms !== null);
       if (first) offerWaits.push(first.waited_ms!);
+      batchedOffers += (body.decisions ?? []).filter((d) => d.candidates.some((c) => c.reason === 'SAME_ROUTE')).length;
     })
   );
   const slots = await Promise.all(
@@ -294,6 +296,7 @@ async function main() {
     undeliveredByStatus: undelivered, // cancelled afterwards where the status allows it
     offers: offersSeen,
     offersLeftToExpire: ignored,
+    batchedOffers, // of a second order on the same route
     doubleAssignments: [...acceptedBy.values()].filter((riders) => riders.length > 1).length,
     capacityViolations: overCapacity,
     ordersNotMatchingServer: mismatched,

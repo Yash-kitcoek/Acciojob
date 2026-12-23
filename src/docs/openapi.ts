@@ -199,7 +199,7 @@ export const openapi = {
               rider_id: id,
               distance_meters: nullable(integer),
               decision: { type: 'string', enum: ['OFFERED', 'SKIPPED'] },
-              reason: { type: 'string', enum: ['NEAREST_ELIGIBLE', 'OFFLINE', 'STALE_LOCATION', 'INSUFFICIENT_CAPACITY', 'ALREADY_OFFERED', 'RESERVATION_CONFLICT', 'OFFER_EXPIRED', 'RIDER_WENT_OFFLINE'] },
+              reason: { type: 'string', enum: ['NEAREST_ELIGIBLE', 'SAME_ROUTE', 'BATCH_PREFERRED', 'OFFLINE', 'STALE_LOCATION', 'INSUFFICIENT_CAPACITY', 'ALREADY_OFFERED', 'RESERVATION_CONFLICT', 'OFFER_EXPIRED', 'RIDER_WENT_OFFLINE'] },
             })),
           })),
         }), [400, 401, 403, 404]),

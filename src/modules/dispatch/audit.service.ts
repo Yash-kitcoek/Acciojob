@@ -42,6 +42,7 @@ export class AuditService {
         if (!rider.isOnline) return skip('OFFLINE');
         if (!isFresh(rider)) return skip('STALE_LOCATION');
         if (rider.availableCapacityUnits < search.requiredUnits) return skip('INSUFFICIENT_CAPACITY');
+        if (chosen?.reason === 'SAME_ROUTE') return skip('BATCH_PREFERRED');
         return skip('RESERVATION_CONFLICT'); // became free only after the search
       });
       

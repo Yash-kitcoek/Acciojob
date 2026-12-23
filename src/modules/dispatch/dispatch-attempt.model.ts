@@ -7,6 +7,8 @@ export type LostOffer = 'OFFER_EXPIRED' | 'RIDER_WENT_OFFLINE';
 
 export type CandidateReason =
   | 'NEAREST_ELIGIBLE'
+  | 'SAME_ROUTE' // asked first, because they already collect an order for the same route
+  | 'BATCH_PREFERRED' // nearer and free, but somebody on the same route was asked instead
   | 'OFFLINE'
   | 'STALE_LOCATION'
   | 'INSUFFICIENT_CAPACITY'

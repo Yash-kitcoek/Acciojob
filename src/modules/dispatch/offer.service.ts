@@ -10,6 +10,7 @@ import { riderService } from '../riders/rider.service';
 import { trackingHub } from '../tracking/tracking.hub';
 import { Assignment } from './assignment.model';
 import { auditService } from './audit.service';
+import { findRidersOnRoute } from './batching';
 import { ICandidate } from './dispatch-attempt.model';
 import { IOffer, Offer } from './offer.model';
 
@@ -34,7 +35,8 @@ export class OfferService {
   private openOffersReadAt = 0;
   
   /**
-   * Offers a ready order to the nearest eligible rider who has not had a turn yet.
+   * Offers a ready order to the nearest eligible rider who has not had a turn yet, or to one
+   * slightly farther away who already collects an order for the same route (batching.ts).
    * Safe to run any number of times at once: at most one live offer can exist per order.
    */
   async dispatchOrder(orderId: string, attemptNo = 1): Promise<DispatchResult> {
@@ -60,6 +62,7 @@ export class OfferService {
       radius,
       alreadyOffered
     );
+    const onRoute = candidates.length > 1 ? await findRidersOnRoute(order, candidates) : new Set<string>();
     const tried: ICandidate[] = [];
     const record = () =>
       auditService.recordSearch({
@@ -73,7 +76,11 @@ export class OfferService {
         waitedMs: alreadyOffered.length === 0 && tried.at(-1)?.decision === 'OFFERED' ? waitedMs : undefined,
       });
     
-    for (const { id: riderId, distanceMeters } of candidates) {
+    const batchFirst = [
+      ...candidates.filter(({ id }) => onRoute.has(id)),
+      ...candidates.filter(({ id }) => !onRoute.has(id)),
+    ];
+    for (const { id: riderId, distanceMeters } of batchFirst) {
       const result = await this.createOffer(order, riderId);
       if (!result) {
         tried.push({ riderId, distanceMeters, decision: 'SKIPPED', reason: 'RESERVATION_CONFLICT' });
@@ -82,7 +89,8 @@ export class OfferService {
       if (result.offer) {
         logger.info('Order offered', { orderId, riderId, offerId: result.offer.id });
         this.offersChanged(riderId);
-        tried.push({ riderId, distanceMeters, decision: 'OFFERED', reason: 'NEAREST_ELIGIBLE' });
+        const reason = onRoute.has(riderId) ? 'SAME_ROUTE' : 'NEAREST_ELIGIBLE';
+        tried.push({ riderId, distanceMeters, decision: 'OFFERED', reason });
         await record();
       }
       return result;

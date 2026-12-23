@@ -72,10 +72,11 @@ async function readMetrics() {
     return Object.fromEntries(groups.map(({ _id, count }) => [_id, count]));
   };
   
-  const [orders, offers, conflicts, waits] = await Promise.all([
+  const [orders, offers, conflicts, batched, waits] = await Promise.all([
     countBy(Order),
     countBy(Offer),
     DispatchAttempt.countDocuments({ ...recent, 'candidates.reason': 'RESERVATION_CONFLICT' }),
+    DispatchAttempt.countDocuments({ ...recent, 'candidates.reason': 'SAME_ROUTE' }),
     DispatchAttempt.find({ ...recent, waitedMs: { $exists: true } })
       .sort({ createdAt: -1 })
       .limit(1000)
@@ -127,6 +128,7 @@ async function readMetrics() {
       orders,
       offers,
       reservation_conflicts: conflicts,
+      batched_offers: batched,
       ready_to_offer_ms: {
         samples: ms.length, // the latest 1000 at most
         average: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null,
