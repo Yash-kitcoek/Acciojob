@@ -161,7 +161,7 @@ for secrets with Gitleaks.
 from the outside that nothing is assigned twice. Riders accept every offer twice at once and ignore
 about 3% of offers. For the simulator the brief suggests, run it with `200 100`.
 
-Run on 23 December 2026 at the brief's pace, on commit `5d1eca0` without local changes, on one laptop with one process of each kind (Node.js 24,
+Run on 23 December 2026 at the brief's pace, on commit `24db1f8` without local changes, on one laptop with one process of each kind (Node.js 24,
 MongoDB 6, Redis 7):
 
 | Measure | Result |
@@ -172,10 +172,11 @@ MongoDB 6, Redis 7):
 | Orders given to two riders | 0 |
 | Riders over capacity | 0 |
 | Slots left reserved, riders whose slots do not add up (server) | 0, 0 |
-| Offers, left to expire on purpose | 310, 10 |
+| Offers, left to expire on purpose | 312, 12 |
+| Offers of a second order on the same route (every order here goes to one address) | 81 |
 | Ready to first offer (server) | average 0.5 s, p95 1.0 s |
-| Ready to accepted (rider asks once a second) | average 2.3 s, p50 1.3 s, p95 2.1 s, max 62 s (ignored by two riders in a row) |
-| Requests, errors | 20,398 (129 per second), 0% |
+| Ready to accepted (rider asks once a second) | average 2.5 s, p50 1.3 s, p95 2.2 s, max 33 s |
+| Requests, errors | 18,606 (131 per second), 0% |
 
 The raw output is in [docs/results](./docs/results). The simulator also reads the server's own safety
 counters, so the result does not rest on what the simulated riders believe.
@@ -188,7 +189,7 @@ An earlier build of the same day, with CPU limits:
 | Laptop container, 512 MB | 0.1 | Did not finish in 275 s | Not measured |
 | Live site, Render free plan | 0.1 | 146 of 300, many requests timed out | 0, 0 |
 
-The current version was run on the live free site with the full load too, on 23 December 2026 (simulator and
+The version before batching was run on the live free site with the full load too, on 23 December 2026 (simulator and
 server both on commit `5d1eca0`). **It did not pass:**
 
 | Measure, live free plan, 300 orders and 100 riders | Result |

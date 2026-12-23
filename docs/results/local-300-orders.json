@@ -1,6 +1,6 @@
 {
   "target": "http://localhost:4998",
-  "at": "2026-12-23T10:54:07.105Z",
+  "at": "2026-12-23T11:32:00.576Z",
   "simulator": {
     "node": "v24.18.0",
     "cpu": "AMD Ryzen 7 7435HS",
@@ -9,7 +9,7 @@
     "seed": 1
   },
   "commit": {
-    "simulator": "5d1eca0",
+    "simulator": "24db1f8",
     "dirty": false,
     "server": null
   },
@@ -33,13 +33,14 @@
   "ordersAcceptedByRider": 300,
   "ordersOfOthersAccepted": 0,
   "riders": 100,
-  "totalSeconds": 151,
+  "totalSeconds": 136,
   "delivered": 300,
   "deliveredButAnswerLost": 0,
   "notDelivered": 0,
   "undeliveredByStatus": {},
-  "offers": 310,
-  "offersLeftToExpire": 10,
+  "offers": 312,
+  "offersLeftToExpire": 12,
+  "batchedOffers": 81,
   "doubleAssignments": 0,
   "capacityViolations": 0,
   "ordersNotMatchingServer": 0,
@@ -65,22 +66,22 @@
       "slots_reserved": 0
     }
   },
-  "requests": 20398,
-  "requestsPerSecond": 129,
+  "requests": 18606,
+  "requestsPerSecond": 131,
   "errorRatePercent": 0,
   "readyToFirstOfferMs": {
     "samples": 300,
-    "average": 535,
-    "p50": 555,
-    "p95": 975,
-    "max": 1051
+    "average": 521,
+    "p50": 523,
+    "p95": 962,
+    "max": 1021
   },
   "readyToAcceptedMs": {
     "samples": 300,
-    "average": 2282,
-    "p50": 1308,
-    "p95": 2087,
-    "max": 62256
+    "average": 2486,
+    "p50": 1303,
+    "p95": 2229,
+    "max": 32521
   },
   "unexpectedResponses": {}
 }
