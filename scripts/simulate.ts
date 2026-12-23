@@ -68,7 +68,7 @@ async function call(
 const readyAt = new Map<string, number>();
 const acceptedBy = new Map<string, string[]>();
 const waits: number[] = [];
-let delivered = 0;
+const deliveredIds = new Set<string>();
 let ignored = 0;
 let overCapacity = 0;
 let running = true;
@@ -110,7 +110,7 @@ async function rideLoop(rider: Actor) {
     await sleep(3000 + Math.random() * 3000);
     carrying--; // before the request, so the count never overstates what the server allowed
     const done = await call('POST', `/api/orders/${orderId}/status`, rider.token, { status: 'DELIVERED' });
-    if (done.status === 200) delivered++;
+    if (done.status === 200) deliveredIds.add(orderId);
   };
   
   await sleep(Math.random() * 1000);
@@ -135,7 +135,8 @@ async function rideLoop(rider: Actor) {
       for (const { status } of taps) {
         if (status !== 200) continue;
         acceptedBy.set(orderId, [...(acceptedBy.get(orderId) ?? []), rider.id]);
-        waits.push(Date.now() - readyAt.get(orderId)!);
+        const since = readyAt.get(orderId); // missing for orders left over from another run
+        if (since) waits.push(Date.now() - since);
         if (++carrying > CAPACITY) overCapacity++;
         deliver(orderId);
       }
@@ -174,7 +175,9 @@ async function main() {
   
   // Long enough for an ignored offer to time out and be delivered by the next rider
   const deadline = Date.now() + 90000;
-  while (delivered < ORDERS && Date.now() < deadline) await sleep(250);
+  const ownDelivered = () => [...customers.keys()].filter((id) => deliveredIds.has(id)).length;
+  while (ownDelivered() < ORDERS && Date.now() < deadline) await sleep(250);
+  const delivered = ownDelivered();
   running = false;
   await Promise.all(riding);
   
