@@ -133,7 +133,7 @@ export const openapi = {
         summary: 'Place an order (customer)',
         description:
           'Repeating a request with the same `Idempotency-Key` within 24 hours returns the first order. The same key with a different body returns 409.',
-        parameters: [{ name: 'Idempotency-Key', in: 'header', required: false, schema: string }],
+        parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: string, example: 'order-1' }],
         ...body(object({ restaurant_id: id, items: list(item), delivery_location: location })),
         ...responses(201, 'The order', ref('Order'), [400, 401, 403, 404, 409]),
       },

@@ -27,6 +27,7 @@ describe('POST /api/eval/actors', () => {
     const order = await request(app)
       .post('/api/orders')
       .set('Authorization', `Bearer ${body.customers[0].token}`)
+      .set('Idempotency-Key', 'k')
       .send({
         restaurant_id: body.restaurants[0].id,
         items: [{ name: 'Thali', quantity: 1, price: 24900 }],

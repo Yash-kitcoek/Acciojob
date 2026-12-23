@@ -9,7 +9,13 @@ export const latLng = z.object({
 });
 
 export const createOrderSchema = z.object({
-  headers: z.object({ 'idempotency-key': z.string().min(1).max(255).optional() }),
+  headers: z.object({
+    'idempotency-key': z
+      .string({ error: 'Idempotency-Key header is required' })
+      .trim()
+      .min(1, 'Idempotency-Key header is required')
+      .max(255),
+  }),
   body: z.object({
     restaurant_id: objectId,
     items: z

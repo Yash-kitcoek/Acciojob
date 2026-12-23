@@ -35,7 +35,7 @@ describe('API documentation', () => {
 
   it.each(operations)('%s exists', async (operation) => {
     const [method, path] = operation.split(' ');
-    const response = await (request(app) as any)[method.toLowerCase()](
+    const response = await request(app)[method.toLowerCase() as 'get' | 'post' | 'patch'](
       path.replace(/\{\w+\}/g, '0'.repeat(24))
     );
     expect(response.body?.error?.message).not.toBe('Route not found');

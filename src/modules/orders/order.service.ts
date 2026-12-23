@@ -16,7 +16,7 @@ import {
   OfferStatus,
   OrderStatus,
 } from '../../shared/types';
-import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors';
+import { ConflictError, ForbiddenError, isDuplicateKey, NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 
 export interface CreateOrderDTO {
@@ -77,7 +77,7 @@ export class OrderService {
   async createOrder(
     customerId: string,
     dto: CreateOrderDTO,
-    idempotencyKey?: string
+    idempotencyKey: string
   ): Promise<{ order: IOrder; replayed: boolean }> {
     const requestHash = createHash('sha256').update(JSON.stringify(dto)).digest('hex');
     
@@ -103,19 +103,17 @@ export class OrderService {
           { session }
         );
         
-        if (idempotencyKey) {
-          await IdempotencyRecord.create(
-            [{ customerId, key: idempotencyKey, requestHash, orderId: order.id }],
-            { session }
-          );
-        }
+        await IdempotencyRecord.create(
+          [{ customerId, key: idempotencyKey, requestHash, orderId: order.id }],
+          { session }
+        );
         return order;
       });
       
       logger.info('Order created', { orderId: order.id });
       return { order, replayed: false };
-    } catch (error: any) {
-      if (error.code !== 11000 || !idempotencyKey) throw error;
+    } catch (error) {
+      if (!isDuplicateKey(error)) throw error;
       
       const existing = await IdempotencyRecord.findOne({ customerId, key: idempotencyKey });
       if (!existing) throw error;

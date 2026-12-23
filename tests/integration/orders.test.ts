@@ -13,8 +13,13 @@ const app = createApp();
 const customer = token('customer', 'customer-1');
 const restaurant = token('restaurant', 'restaurant-1');
 
+let key = 0;
 function post(path: string, bearer: string, body: object = {}) {
-  return request(app).post(path).set('Authorization', `Bearer ${bearer}`).send(body);
+  return request(app)
+    .post(path)
+    .set('Authorization', `Bearer ${bearer}`)
+    .set('Idempotency-Key', `key-${++key}`)
+    .send(body);
 }
 const setStatus = (orderId: string, bearer: string, status: string) =>
   post(`/api/orders/${orderId}/status`, bearer, { status });
@@ -46,6 +51,17 @@ const capacity = async (riderId: string) => (await Rider.findById(riderId))!.ava
 describe('Order creation', () => {
   beforeEach(clearDatabase);
 
+  it('requires an Idempotency-Key', async () => {
+    const body = await orderBody();
+    for (const key of [undefined, '', '   ']) {
+      const call = request(app).post('/api/orders').set('Authorization', `Bearer ${customer}`);
+      if (key !== undefined) call.set('Idempotency-Key', key);
+      const { status, body: answer } = await call.send(body);
+      expect([status, answer.error.message]).toEqual([400, expect.stringContaining('Idempotency-Key')]);
+    }
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
   it('computes the total and returns id, status and total', async () => {
     const created = await post('/api/orders', customer, await orderBody());
     expect(created.status).toBe(201);
@@ -57,13 +73,13 @@ describe('Order creation', () => {
     expect(fetched.body).toEqual(created.body);
   });
 
-  it('creates one order for 20 concurrent requests with the same Idempotency-Key', async () => {
+  it('creates one order for 100 concurrent requests with the same Idempotency-Key', async () => {
     const body = await orderBody();
     const send = (bearer = customer, payload: object = body) =>
-      post('/api/orders', bearer, payload).set('Idempotency-Key', 'key-1');
+      post('/api/orders', bearer, payload).set('Idempotency-Key', 'same-key');
 
-    const responses = await Promise.all(Array.from({ length: 20 }, () => send()));
-    expect(responses.map((r) => r.status)).toEqual(Array(20).fill(201));
+    const responses = await Promise.all(Array.from({ length: 100 }, () => send()));
+    expect(responses.map((r) => r.status)).toEqual(Array(100).fill(201));
     expect(new Set(responses.map((r) => r.body.id)).size).toBe(1);
     expect(await Order.countDocuments()).toBe(1);
 
@@ -83,6 +99,7 @@ describe('Order creation', () => {
       request(app)
         .post('/api/orders')
         .set('Authorization', `Bearer ${customer}`)
+        .set('Idempotency-Key', 'k')
         .set('Content-Type', 'application/json')
         .send('{not json'),
       request(app).post('/api/orders').send(body),

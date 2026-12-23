@@ -32,7 +32,7 @@ export class OrderController {
       const { order, replayed } = await orderService.createOrder(
         req.user!.userId,
         req.body,
-        req.get('Idempotency-Key')
+        req.get('Idempotency-Key')!.trim()
       );
       
       if (replayed) res.set('Idempotent-Replayed', 'true');

@@ -40,7 +40,11 @@ describe('Demo mode', () => {
   it('signs payments the real webhook accepts, only for the visitor\'s own order', async () => {
     const { body: session } = await request(app).post('/api/demo/session');
     const post = (path: string, body: object) =>
-      request(app).post(path).set('Authorization', `Bearer ${session.customerToken}`).send(body);
+      request(app)
+        .post(path)
+        .set('Authorization', `Bearer ${session.customerToken}`)
+        .set('Idempotency-Key', 'k')
+        .send(body);
     const order = await post('/api/orders', {
       restaurant_id: session.restaurantId,
       items: [{ name: 'Thali', quantity: 1, price: 24900 }],
