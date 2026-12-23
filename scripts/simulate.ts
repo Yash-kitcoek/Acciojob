@@ -5,8 +5,11 @@
  *   BASE_URL=http://localhost:4000 PAYMENT_WEBHOOK_SECRET=... npm run simulate -- [orders] [riders] [seconds]
  *
  * The defaults are the brief's scenario: 300 orders and 100 riders in 2 minutes. Set SEED to get
- * the same movements and choices again; the timing of requests still varies.
+ * the same movements and choices again; the timing of requests still varies. Orders start evenly over
+ * the first 94% of the time, so the last ones can still be paid and made ready inside it. Orders left
+ * undelivered are reported, then cancelled, so a run on a shared server leaves nothing waiting.
  */
+import { execFileSync } from 'child_process';
 import { createHmac, randomUUID } from 'crypto';
 import os from 'os';
 import { percentile } from '../src/shared/percentile';
@@ -26,6 +29,8 @@ interface Json {
   rider_id: string;
   availableCapacityUnits: number;
   all_time: Record<string, number>;
+  now: Record<string, number>;
+  last_24_hours: { ready_to_offer_ms: object };
   offers: { offer_id: string; order_id: string }[];
   riders: Actor[];
   restaurants: Actor[];
@@ -79,12 +84,13 @@ async function call(
   }
 }
 
+const createdAt = new Map<string, number>();
+const paidAt = new Map<string, number>();
 const readyAt = new Map<string, number>();
 const acceptedBy = new Map<string, string[]>();
 const waits: number[] = [];
 const deliveredIds = new Set<string>();
 const deliveries: Promise<void>[] = [];
-let paid = 0;
 let ignored = 0;
 let overCapacity = 0;
 let running = true;
@@ -102,6 +108,7 @@ async function placeOrder(customer: Actor, restaurant: Actor): Promise<string | 
     { 'Idempotency-Key': randomUUID() }
   );
   if (!order.id) return undefined; // counted as a failure already
+  createdAt.set(order.id, Date.now());
   const payment = JSON.stringify({
     id: randomUUID(),
     type: 'payment.succeeded',
@@ -110,7 +117,7 @@ async function placeOrder(customer: Actor, restaurant: Actor): Promise<string | 
   const t = Math.floor(Date.now() / 1000);
   const v1 = createHmac('sha256', SECRET!).update(`${t}.${payment}`).digest('hex');
   const settled = await call('POST', '/api/payments/webhook', undefined, payment, { 'X-Signature': `t=${t},v1=${v1}` });
-  if (settled.status === 200) paid++;
+  if (settled.status === 200) paidAt.set(order.id, Date.now());
   const ready = await call('POST', `/api/orders/${order.id}/status`, restaurant.token, { status: 'READY' });
   if (ready.status === 200) readyAt.set(order.id, Date.now());
   return order.id;
@@ -179,18 +186,23 @@ async function main() {
   
   const placing: Promise<string | undefined>[] = [];
   const customers = new Map<string, Actor>();
+  const restaurants = new Map<string, Actor>();
   for (let i = 0; i < ORDERS; i++) {
+    // Against the clock, not a fixed pause, so that late timers do not add up
+    await sleep(Math.max(0, startedAt + (i * SECONDS * 1000 * 0.94) / ORDERS - Date.now()));
     const customer = any(actors.customers as Actor[]);
+    const restaurant = any(actors.restaurants as Actor[]);
     placing.push(
-      placeOrder(customer, any(actors.restaurants as Actor[])).then((id) => {
-        if (id) customers.set(id, customer);
+      placeOrder(customer, restaurant).then((id) => {
+        if (id) {
+          customers.set(id, customer);
+          restaurants.set(id, restaurant);
+        }
         return id;
       })
     );
-    await sleep((SECONDS * 1000) / ORDERS);
   }
   await Promise.all(placing);
-  const placedIn = (Date.now() - startedAt) / 1000;
   
   // Long enough for an ignored offer to time out and be delivered by the next rider
   const deadline = Date.now() + 90000;
@@ -200,6 +212,16 @@ async function main() {
   running = false;
   await Promise.all(riding);
   await Promise.all(deliveries);
+  // Orders nobody delivered: record where they stopped, then cancel those that still can be
+  const undelivered: Record<string, number> = {};
+  for (const [id, restaurant] of restaurants) {
+    if (deliveredIds.has(id)) continue;
+    const { body: { status = 'UNKNOWN' } } = await call('GET', `/api/orders/${id}`, restaurant.token);
+    undelivered[status] = (undelivered[status] ?? 0) + 1;
+    if (['PLACED', 'ACCEPTED', 'READY'].includes(status)) {
+      await call('POST', `/api/orders/${id}/status`, restaurant.token, { status: 'CANCELLED' });
+    }
+  }
   // Public on the demo site; elsewhere the result says null. Metrics are cached for 5 seconds.
   await sleep(5500);
   const metrics = await fetch(`${BASE_URL}/api/demo/metrics`).then((r) => (r.ok ? r.json() : null), () => null);
@@ -207,7 +229,7 @@ async function main() {
   // Compare with what the server saved
   let mismatched = 0;
   await Promise.all(
-    [...customers].map(async ([id, customer]) => {
+    [...customers].filter(([id]) => deliveredIds.has(id)).map(async ([id, customer]) => {
       const { body } = await call('GET', `/api/orders/${id}`, customer.token);
       if (body.status !== 'DELIVERED' || body.rider_id !== acceptedBy.get(id)?.[0]) mismatched++;
     })
@@ -216,21 +238,29 @@ async function main() {
     (actors.riders as Actor[]).map(async (r) => (await call('GET', '/api/riders/me', r.token)).body.availableCapacityUnits)
   );
   
+  /** How many orders reached this step inside the time window, and when the last one did. */
+  const step = (times: Map<string, number>) => ({
+    total: times.size,
+    inWindow: [...times.values()].filter((t) => t - startedAt <= SECONDS * 1000).length,
+    lastAtSeconds: times.size ? Number(((Math.max(...times.values()) - startedAt) / 1000).toFixed(1)) : null,
+  });
   const failed = Object.values(failures).reduce((a, b) => a + b, 0);
   const result = {
     target: BASE_URL,
     at: new Date().toISOString(),
-    simulator: { node: process.version, cpu: os.cpus()[0].model.trim(), cores: os.cpus().length, seed: SEED },
+    simulator: { node: process.version, cpu: os.cpus()[0].model.trim(), cores: os.cpus().length, memoryGb: Math.round(os.totalmem() / 2 ** 30), seed: SEED },
+    commit: execFileSync('git', ['describe', '--always', '--dirty'], { encoding: 'utf8' }).trim(), // of this script
     orders: ORDERS,
-    ordersCreated: customers.size,
-    ordersPaid: paid,
-    ordersReady: readyAt.size,
+    windowSeconds: SECONDS,
+    created: step(createdAt),
+    paid: step(paidAt),
+    ready: step(readyAt),
     ordersAccepted: acceptedBy.size,
     riders: RIDERS,
-    ordersPlacedInSeconds: Math.round(placedIn),
     totalSeconds: Math.round((Date.now() - startedAt) / 1000),
     delivered,
     notDelivered: ORDERS - delivered,
+    undeliveredByStatus: undelivered, // cancelled afterwards where the status allows it
     offers: offersSeen,
     offersLeftToExpire: ignored,
     doubleAssignments: [...acceptedBy.values()].filter((riders) => riders.length > 1).length,
@@ -238,21 +268,23 @@ async function main() {
     ordersNotMatchingServer: mismatched,
     slotsNotReleased: slots.filter((free) => free !== CAPACITY).length,
     serverChecks: metrics && (metrics as Json).all_time,
+    serverNow: metrics && (metrics as Json).now, // after the run
+    serverReadyToOfferMs: metrics && (metrics as Json).last_24_hours.ready_to_offer_ms, // 24 hours, all users
     requests,
     requestsPerSecond: Math.round((1000 * requests) / (Date.now() - startedAt)),
     errorRatePercent: Number(((100 * failed) / requests).toFixed(2)),
     readyToAcceptedMs: {
-      average: Math.round(waits.reduce((a, b) => a + b, 0) / waits.length),
+      average: waits.length ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : null,
       p50: percentile(waits, 50),
       p95: percentile(waits, 95),
-      max: Math.max(...waits),
+      max: percentile(waits, 100),
     },
     unexpectedResponses: failures,
   };
   console.log(JSON.stringify(result, null, 2));
   
   const bad = result.doubleAssignments + overCapacity + mismatched + result.slotsNotReleased;
-  process.exit(bad || delivered !== ORDERS || Object.keys(failures).length ? 1 : 0);
+  process.exit(bad || delivered !== ORDERS || result.ready.inWindow !== ORDERS || Object.keys(failures).length ? 1 : 0);
 }
 
 main().catch((error) => {
