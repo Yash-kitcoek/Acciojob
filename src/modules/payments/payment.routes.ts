@@ -3,10 +3,11 @@ import { paymentService } from './payment.service';
 
 const router = Router();
 
-// The signature covers the exact bytes sent, so this route must see them before any JSON parsing
+// The signature covers the exact bytes sent, so this route must see them before any JSON parsing.
+// Compressed bodies are refused, because unpacking would change the bytes.
 router.post(
   '/webhook',
-  express.raw({ type: () => true, limit: '100kb' }),
+  express.raw({ type: () => true, limit: '100kb', inflate: false }),
   async (req, res, next) => {
     try {
       const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);

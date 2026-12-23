@@ -1,35 +1,30 @@
 import { Router, Request, Response } from 'express';
 import mongoose from 'mongoose';
+import { hasTransactions } from '../../config/database';
 import { redis } from '../../config/redis';
+import { within } from '../../shared/within';
 
 const CHECK_TIMEOUT_MS = 2000;
 
 const router = Router();
 
-/** Commands wait for a lost connection to return, so without a limit this would hang, not fail. */
-async function answers(check: Promise<unknown> | undefined): Promise<'ok' | 'error'> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<'error'>((resolve) => {
-    timer = setTimeout(() => resolve('error'), CHECK_TIMEOUT_MS);
-  });
-  const result = Promise.resolve(check).then(() => 'ok' as const, () => 'error' as const);
-  return Promise.race([result, timeout]).finally(() => clearTimeout(timer));
-}
-
 router.get('/live', (_req: Request, res: Response) => {
   res.json({ status: 'ok' });
 });
 
+/** Indexes are not checked here: a process that could not create them never starts listening. */
 router.get('/ready', async (_req: Request, res: Response) => {
   const connected = mongoose.connection.readyState === 1;
   const [database, queue] = await Promise.all([
-    connected ? answers(mongoose.connection.db?.command({ ping: 1 })) : 'error',
-    answers(redis.ping()),
+    connected && within(CHECK_TIMEOUT_MS, hasTransactions(), false),
+    within(CHECK_TIMEOUT_MS, redis.ping().then(() => true), false),
   ]);
-  const ready = database === 'ok' && queue === 'ok';
-  res
-    .status(ready ? 200 : 503)
-    .json({ status: ready ? 'ready' : 'not_ready', checks: { database, redis: queue } });
+  const ready = database && queue;
+  const word = (ok: boolean) => (ok ? 'ok' : 'error');
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    checks: { database: word(database), redis: word(queue) },
+  });
 });
 
 export default router;

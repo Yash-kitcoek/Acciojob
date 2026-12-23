@@ -1,0 +1,58 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import mongoose from 'mongoose';
+import request from 'supertest';
+import { seed, seedRefusal } from '../../scripts/seed';
+import { createApp } from '../../src/app';
+import { connectDatabase } from '../../src/config/database';
+import { env } from '../../src/config/env';
+import { Order } from '../../src/modules/orders/order.model';
+import { Rider } from '../../src/modules/riders/rider.model';
+import { clearDatabase, createOrder, createRider } from '../helpers';
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe('Starting up', () => {
+  it('refuses a database without transactions, and is not ready on one', async () => {
+    vi.spyOn(mongoose.connection.db!, 'command').mockResolvedValue({ ok: 1 }); // no setName
+    await expect(connectDatabase()).rejects.toThrow('replica set');
+    const { status, body } = await request(createApp()).get('/health/ready');
+    expect([status, body.checks.database]).toEqual([503, 'error']);
+  });
+
+  it('refuses to start when an index cannot be created', async () => {
+    vi.spyOn(Order, 'init').mockRejectedValue(new Error('E11000'));
+    await expect(connectDatabase()).rejects.toThrow('E11000');
+  });
+
+  it('creates the unique indexes that keep orders safe', async () => {
+    await connectDatabase();
+    const unique = async (name: string) =>
+      (await mongoose.models[name].listIndexes()).filter((i) => i.unique).map((i) => Object.keys(i.key).join());
+    expect(await unique('Offer')).toEqual(['orderId']);
+    expect(await unique('Assignment')).toEqual(['orderId']);
+    expect(await unique('PaymentEvent')).toEqual(['providerEventId']);
+    expect(await unique('IdempotencyRecord')).toEqual(['customerId,key']);
+  });
+});
+
+describe('Seed script', () => {
+  it('runs only against a database on this computer', () => {
+    expect(seedRefusal('development', env.MONGODB_URI)).toBeNull();
+    expect(seedRefusal('development', 'mongodb://user:pw@127.0.0.1:27017/x')).toBeNull();
+    expect(seedRefusal('production', env.MONGODB_URI)).toContain('production');
+    for (const uri of ['mongodb+srv://u:p@cluster.mongodb.net/x', 'mongodb://localhost,db.example.com/x', 'mongodb://localhost@evil.example/x']) {
+      expect(seedRefusal('development', uri)).toContain('not on this computer');
+    }
+  });
+
+  it('can run twice and leaves other records alone', async () => {
+    await clearDatabase();
+    const [order, rider] = [await createOrder(), await createRider()];
+    await seed();
+    await seed();
+    expect(await Rider.countDocuments()).toBe(4);
+    expect(await Order.countDocuments()).toBe(2);
+    expect(await Order.exists({ _id: order.id })).toBeTruthy();
+    expect(await Rider.exists({ _id: rider.id })).toBeTruthy();
+  });
+});

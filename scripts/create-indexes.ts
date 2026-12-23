@@ -1,44 +1,22 @@
+/**
+ * Creates every missing index and prints what each collection has. It never drops one. Every
+ * process does the same at startup, so this is for preparing or checking a database by hand.
+ * A unique index fails here, without changing data, if existing records already break it.
+ */
 import mongoose from 'mongoose';
-import { Rider } from '../src/modules/riders/rider.model';
-import { Order } from '../src/modules/orders/order.model';
-import { Assignment } from '../src/modules/dispatch/assignment.model';
-import { OutboxEvent } from '../src/events/outbox.model';
+import '../src/app'; // registers every model
+import { connectDatabase } from '../src/config/database';
 import { logger } from '../src/shared/logger';
-import '../src/config/env';
 
-async function createIndexes() {
-  try {
-    const mongoUri = process.env.MONGODB_URI;
-    if (!mongoUri) {
-      throw new Error('MONGODB_URI not set');
+connectDatabase()
+  .then(async () => {
+    for (const model of Object.values(mongoose.models)) {
+      const names = (await model.listIndexes()).map(({ name }) => name);
+      console.log(`${model.collection.name}: ${names.join(', ')}`);
     }
-    
-    await mongoose.connect(mongoUri);
-    logger.info('Connected to MongoDB');
-    
-    // Ensure all indexes exist
-    await Promise.all([
-      Rider.createIndexes(),
-      Order.createIndexes(),
-      Assignment.createIndexes(),
-      OutboxEvent.createIndexes(),
-    ]);
-    
-    logger.info('✅ All indexes created successfully');
-    
-    // List indexes for verification
-    const riderIndexes = await Rider.listIndexes();
-    const assignmentIndexes = await Assignment.listIndexes();
-    
-    logger.info('Rider indexes:', riderIndexes.map((i) => i.name));
-    logger.info('Assignment indexes:', assignmentIndexes.map((i) => i.name));
-    
-    await mongoose.disconnect();
     process.exit(0);
-  } catch (error) {
+  })
+  .catch((error) => {
     logger.error('Failed to create indexes:', error);
     process.exit(1);
-  }
-}
-
-createIndexes();
+  });

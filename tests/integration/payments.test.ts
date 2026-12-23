@@ -1,4 +1,5 @@
 import { createHmac } from 'crypto';
+import { gzipSync } from 'zlib';
 import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
@@ -40,6 +41,18 @@ describe('Payment webhook', () => {
     const spaced = JSON.stringify(JSON.parse(event(order.id)), null, 3);
     expect((await send(spaced, '', 'text/plain')).status).toBe(400);
     expect((await send(spaced, signature(spaced), 'text/plain')).status).toBe(200);
+  });
+
+  it('refuses a compressed body, whose bytes are not the signed ones', async () => {
+    const order = await createOrder({ status: 'PLACED' });
+    const body = event(order.id);
+    const response = await request(app)
+      .post('/api/payments/webhook')
+      .set({ 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'X-Signature': signature(body) })
+      .serialize((data) => data as unknown as string)
+      .send(gzipSync(body));
+    expect(response.status).toBe(415);
+    expect((await Order.findById(order.id))!.status).toBe('PLACED');
   });
 
   it('rejects forged, modified, malformed and stale signatures', async () => {
