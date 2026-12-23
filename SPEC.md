@@ -1,7 +1,7 @@
 # Requirements and status
 
 Source: the Tomato Live brief on the India AI Open dashboard (Round 2, Backend, Build).
-Status as of 22 December 2026, branch `feat/official-contract`. "Done" means implemented and
+Status as of 23 December 2026. "Done" means implemented and
 covered by an automated test.
 
 ## Required routes
@@ -31,26 +31,12 @@ covered by an automated test.
 | M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
 | M7 AI support, delay reasons | 10 | Done | |
+| Bonus: rate limiting | | Done | Batching and surge are not implemented |
 | Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |
 
 ## Simulation
 
-Results with CPU limits and on the live site are in [README.md](./README.md#simulation).
-
-`npm run simulate`, 22 December 2026, on one laptop with one API, one worker and one publisher
-process, MongoDB 6 and Redis 7 in Docker:
-
-| Measure | Result |
-|---|---|
-| Orders, riders, capacity | 300, 100, 2 each |
-| Time to place all orders | 47 s (the brief allows 120 s) |
-| Delivered | 300 |
-| Double assignments, capacity violations, slots left reserved | 0, 0, 0 |
-| Offers left to time out on purpose | 11, all taken by a later rider |
-| Ready to accepted | p50 1.2 s, p95 2.0 s, max 61 s (two riders in a row ignored it) |
-
-Every offer was accepted twice at the same moment; only one accept ever counted. An earlier run
-delivered 297: three riders hit the request limit, which was then raised to 1200 a minute per user.
+Method and results, including CPU limits and the live site: [README.md](./README.md#simulation).
 
 ## Implementation choices
 
@@ -59,7 +45,7 @@ The brief leaves these open:
 - **Money** is integer paise. The server computes `total` from the items. There is no menu, so
   item prices come from the request.
 - **Capacity**: one order uses one slot.
-- **Idempotency**: keys belong to one customer and last 24 hours. The same key with a different
+- **Idempotency**: the key is required. Keys belong to one customer and last 24 hours. The same key with a different
   body returns 409 `IDEMPOTENCY_KEY_REUSED`. A repeat returns the original order with
   `Idempotent-Replayed: true`.
 - **Dispatch progress** is a separate `dispatch_status`, not an order status.

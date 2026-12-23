@@ -17,22 +17,26 @@ visit after 15 idle minutes takes about a minute.
 
 | Feature | Status |
 |---|---|
-| JWT auth, roles, object-level ownership, one error format | Implemented, tested |
-| Order state machine and `Idempotency-Key` | Implemented, tested |
-| Signed payment webhook, replay-safe | Implemented, tested |
-| Rider location, offline after 60 seconds | Implemented, tested |
-| Queue-driven dispatch with 30-second offers | Implemented, tested |
-| Live tracking (SSE) with ETA | Implemented, tested |
-| Delay classification | Implemented, tested |
-| AI support grounded in order data | Implemented; tested with a stand-in and live with Gemini |
-| OpenAPI at `/docs`, evaluation hook, simulator | Implemented, tested |
-| Route batching, surge-aware assignment | Not implemented |
+| JWT auth, roles, object-level ownership, one error format, request ids | Implemented and tested |
+| Order state machine, required `Idempotency-Key` | Implemented and tested |
+| Signed payment webhook, replay-safe | Implemented and tested |
+| Rider location, offline after 60 seconds | Implemented and tested |
+| Queue-driven dispatch with 30-second offers | Implemented and tested |
+| Live tracking (SSE) with ETA | Implemented and tested |
+| AI support with server-checked lookups and claims, delay classification | Implemented and tested, also live with Gemini |
+| OpenAPI at `/docs`, evaluation hook, simulator | Implemented and tested |
+| Dispatch audit trail: why each rider was offered an order or passed over | Implemented and tested |
+| Rate limits (bonus) | Implemented and tested |
+| Rider offer notifications (SSE) | Implemented and tested |
+| Operations metrics and page | Implemented and tested |
+| Full 300-order load on the live site | Partly: works with 0.5 CPU, not on the free plan's 0.1 |
+| Batching two orders, surge-aware assignment (bonus) | Not implemented |
 
 ## API
 
 | Route | Who |
 |---|---|
-| `POST /api/orders` (header `Idempotency-Key`) | Customer |
+| `POST /api/orders` (header `Idempotency-Key`, required) | Customer |
 | `GET /api/orders/:id` | The order's customer, restaurant, rider |
 | `POST /api/orders/:id/status` | Depends on the change, see [ARCHITECTURE.md](./ARCHITECTURE.md#order-lifecycle) |
 | `GET /api/orders/:id/track` (Server-Sent Events) | The order's customer, restaurant, rider |
@@ -43,6 +47,14 @@ visit after 15 idle minutes takes about a minute.
 | `POST /api/support/ask` | Anyone who may see the order |
 | `POST /api/eval/actors` | Open, only when `ENABLE_EVAL_ACTORS=true` |
 | `GET /docs` | Open |
+
+Beyond the brief:
+
+| Route | Who |
+|---|---|
+| `GET /api/orders/:id/dispatch`: why each nearby rider was offered the order or skipped | The order's restaurant |
+| `GET /api/riders/:id/offers/stream`: hear about offers at once (SSE) | That rider |
+| `GET /api/ops/metrics`: totals and dispatch times | Admin |
 
 An admin may use every order and rider route. Bodies and responses are in `/docs`. Errors always
 look like `{ "error": { "message": "...", "code": "..." } }`.
@@ -77,6 +89,8 @@ SIG=$(printf '%s.%s' "$T" "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK
 curl -s -X POST $BASE/api/payments/webhook -H 'Content-Type: application/json' \
   -H "X-Signature: t=$T,v1=$SIG" -d "$BODY"
 ```
+
+`npm run sign-webhook -- <order id> <amount>` prints the same kind of signed command.
 
 Follow it live, then mark it ready with the restaurant token:
 
@@ -126,10 +140,14 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **80 of 80 passed** in 15 seconds.
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **116 of 116 passed** in 25
+seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
-instant, cancel against accept, 20 deliveries of one payment, and 20 identical order requests.
+instant, expiry against cancel, 20 deliveries of one payment, 100 identical order requests, every
+role on every sensitive route, and Redis being unreachable. Redis was also really stopped while the
+three processes ran: orders and payments kept working, `/health/ready` returned 503, and the waiting
+order got its offer 0.7 seconds after Redis came back.
 
 ### Simulation
 
@@ -137,19 +155,22 @@ instant, cancel against accept, 20 deliveries of one payment, and 20 identical o
 from the outside that nothing is assigned twice. Riders accept every offer twice at once and ignore
 about 3% of offers. For the simulator the brief suggests, run it with `200 100`.
 
-Run on 22 December 2026 with 300 orders and 100 riders with 2 slots each, on one laptop with one
-process of each kind:
+Run on 23 December 2026 at the brief's pace, on one laptop with one process of each kind (Node.js 24,
+MongoDB 6, Redis 7):
 
 | Measure | Result |
 |---|---|
-| Time to place all orders | 47 s (the brief allows 120 s) |
-| Delivered | 300 of 300 |
+| Orders, riders, slots per rider | 300 in 122 s, 100, 2 |
+| Delivered, still waiting | 300, 0 |
 | Orders given to two riders | 0 |
 | Riders over capacity | 0 |
 | Slots left reserved | 0 |
-| Ready to accepted | p50 1.2 s, p95 1.9 s, max 31.7 s (an ignored offer) |
+| Offers, left to expire on purpose | 308, 8 |
+| Ready to first offer (server) | average 0.5 s, p95 1.0 s |
+| Ready to accepted (rider asks once a second) | average 2.1 s, p50 1.4 s, p95 2.1 s, max 32 s |
+| Requests, errors | 21,663, 0% |
 
-The same scenario at the brief's pace, 300 orders in 120 seconds, with CPU limits:
+An earlier build of the same day, with CPU limits:
 
 | Where | CPU | Delivered | Double assignments, over capacity |
 |---|---|---|---|
@@ -171,6 +192,7 @@ used about 150 MB of memory in the containers.
 | 22 Dec 2026 | Claude Code | Dispatch retry, order lifecycle, tracking, demo site, deployment | Automated tests, browser and live checks | Pending author review |
 | 23 Dec 2026 | Claude Code | Load profiling, shared offer reads, token-check fix, free AI provider | Automated tests, CPU-capped containers, live questions | Pending author review |
 | 23 Dec 2026 | Claude Code | Upgrade Mongoose, Zod, BullMQ and Vitest; `npm audit` went from 17 to 0 findings | Automated tests, 200-order simulation | Pending author review |
+| 23 Dec 2026 | Claude Code | Hardening: required keys, role tests, Redis outage, AI claim checks, audit trail, limits, metrics | Automated tests, a real Redis outage, 300-order simulation | Pending author review |
 | 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
 ## Known limitations
@@ -178,7 +200,7 @@ used about 150 MB of memory in the containers.
 - AI answers took 3 to 13 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
-- Riders learn about offers by asking; there is no push notification.
+- The check on AI replies knows common claims about time, rider, status and cause. It cannot catch every possible wording, so the `delay` field and tracking stay the reliable source.
 - The live site on the free plan cannot handle 100 riders asking for offers every second; 0.5 CPU can.
 - The simulation is a short burst, not a sustained 50,000-order day.
 - There is no login; tokens come from the evaluation hook, the demo site or the token script.

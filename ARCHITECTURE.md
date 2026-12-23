@@ -26,6 +26,7 @@ flowchart LR
 | `riders` | Location, availability, nearest-rider search |
 | `tracking` | SSE streams, snapshots, ETA |
 | `support` | AI answers, tools, delay classification |
+| `ops` | Totals and dispatch times |
 | `evaluation`, `demo` | Test users; both are off by default |
 | `events` | Outbox and its publisher |
 
@@ -55,8 +56,8 @@ once food is cooked, the customer can no longer cancel.
 Progress of the rider search is a separate field, `dispatch_status`: `NOT_QUEUED`, `QUEUED`,
 `OFFER_PENDING`, `NO_RIDER_AVAILABLE`, `ASSIGNED`.
 
-**Idempotent creation.** The order and a record of (customer, key, hash of the body) are saved in one
-transaction, with a unique index on customer and key. Of twenty identical requests, one commits and
+**Idempotent creation.** `Idempotency-Key` is required. The order and a record of (customer, key, hash of the body) are saved in one
+transaction, with a unique index on customer and key. Of a hundred identical requests, one commits and
 the others return its order. The same key with a different body returns 409. Keys last 24 hours.
 
 ## Payments
@@ -114,13 +115,26 @@ the same document from `PENDING`, so exactly one wins, however close together th
 - **Expiry survives restarts.** `expiresAt` is in the database and checked every second. There are no
   in-memory timers.
 
+An offer never needs a `SUPERSEDED` state: an order has one offer at a time, and it must end before
+the next one starts.
+
+### Audit trail
+
+Each search records the riders nearer than the chosen one and why they were passed over: `OFFLINE`,
+`STALE_LOCATION`, `INSUFFICIENT_CAPACITY`, `ALREADY_OFFERED` or `RESERVATION_CONFLICT`. Expired offers
+are recorded too. `GET /api/orders/:id/dispatch` shows them, and AI support uses them as evidence.
+
+It is written after the offer commits and its errors are only logged, so it can never undo or block
+a dispatch. The price is that a crash at that moment loses one record. Records hold distances, not
+positions, and are deleted after 7 days.
+
 ### Delivery guarantees
 
 The queue delivers at least once, so every step can safely run again.
 
 | Failure | What happens |
 |---|---|
-| Redis is down when an order becomes ready | The outbox event stays in MongoDB and is published later |
+| Redis is down | Orders and payments keep working, offers still expire, `/health/ready` returns 503. Outbox events wait in MongoDB and are published when Redis returns |
 | Redis loses its data | Orders waiting over a minute are queued again; a stable job id prevents duplicates |
 | A job runs twice | The second run finds a live offer, or a rider, and stops |
 | The worker dies after committing an offer | The offer is valid; the rider sees it, or it expires |
@@ -146,12 +160,21 @@ faster, but could disagree with the database, and every candidate would still ne
 The next steps for a larger fleet would be batching writes, sharding riders by city, and then using
 Redis GEO for the search only.
 
+**Rider status.** `status` is `ONLINE` when the rider switched on and was heard from in the last 60
+seconds, otherwise `OFFLINE`. It is worked out when read, so it cannot be out of date.
+
 ## Tracking
 
 `GET /api/orders/:id/track` checks ownership, then sends the current state at once and again after
 each change. Any process can announce "order changed" through Redis pub/sub. Each API process with a
 listener reads the state once and sends it to all its listeners. A comment every 15 seconds keeps
 proxies from closing the connection.
+
+GPS noise is not sent: if the rider moved under 10 metres and nothing else changed, the update is
+skipped, for at most 10 seconds.
+
+Riders can hear about offers the same way, at `GET /api/riders/:id/offers/stream`. A notification
+never assigns anything; only the accept route does.
 
 Every event is the complete state, so a client that reconnects or misses an event is never wrong.
 The cost is one database read per change of a watched order. Coordinates are sent, but no addresses,
@@ -174,15 +197,21 @@ same 404. The model then answers using four read-only tools:
 
 - The tools take no arguments and are fixed to the checked order, so no question can reach another.
 - Customer ids, addresses and tokens are never sent to the provider.
-- A reply that used no tool, failed, timed out or was refused is dropped. The customer gets fixed
-  sentences filled from the same tools, marked `recorded_data`.
-- The response lists the tools used and the delay evidence.
+- The server decides which lookup a question needs. "Why is it late?" needs `classify_delay_reason`,
+  "Where is my order?" needs `get_order_tracking`. A reply without it is dropped.
+- The server then checks the reply. Any number of minutes must be one a tool returned. It may not say
+  delivered, picked up or cancelled, or mention a rider, unless the data says so. It may not name
+  traffic, weather or similar causes at all, because no tool knows them.
+- A dropped reply, failure, timeout or refusal gives the customer fixed sentences filled from the
+  same tools, marked `recorded_data`.
+- The response lists the tools used, the delay reason, its evidence and a confidence.
 
-The model can still word a fact badly. The structured `delay` field never comes from the model.
+The check knows common wordings, not all of them. The structured `delay` field never comes from the
+model.
 
 **Delay reasons** are rules over recorded data: `AWAITING_PAYMENT`, `RESTAURANT_PREPARATION_DELAY`
-(20 minutes after acceptance), `RIDER_SEARCH_DELAY`, `WAITING_FOR_PICKUP`, `RIDER_EN_ROUTE`,
-`LOCATION_STALE`, `NO_DELAY_OBSERVED`, `ORDER_CLOSED`, `INSUFFICIENT_DATA`. Traffic is never named,
+(20 minutes after acceptance), `RIDER_SEARCH_DELAY`, `RIDER_OFFER_EXPIRED`, `WAITING_FOR_PICKUP`, `RIDER_EN_ROUTE`,
+`LOCATION_STALE`, `NO_DELAY_OBSERVED`, `ORDER_CLOSED`, `UNKNOWN_OR_INSUFFICIENT_DATA`. Traffic is never named,
 because there is no traffic data.
 
 The provider is anything that speaks OpenAI's chat format, set by `SUPPORT_AI_BASE_URL` and
@@ -201,14 +230,25 @@ The provider is anything that speaks OpenAI's chat format, set by `SUPPORT_AI_BA
 | `paymentevents` | **unique event id** | Replays |
 | `idempotencyrecords` | **unique customer + key**; expires after 24 hours | Duplicate orders |
 | `outboxevents` | status + createdAt | Publishing |
-| `dispatchattempts` | order + attempt | Why each search ended as it did |
+| `dispatchattempts` | order; expires after 7 days | Audit trail |
 
 ## Security
 
 - Tokens carry the user and role, and are checked for signature, issuer, audience and expiry.
 - Identity always comes from the token. A path naming another rider returns 403.
 - Requests are validated by schema and unknown fields are dropped.
-- Rate limits are per token, so many riders can share one network.
+- Every response carries `X-Request-Id`, and so does each log line the request causes.
+- Rate limits return 429 with `Retry-After`. All are settings:
+
+| Limit | Default per minute | Counted per |
+|---|---|---|
+| All `/api` requests | 1200 | Token, so many riders can share one network |
+| Location pings | 120 (12 are needed) | Rider |
+| Support questions | 30 | User |
+| Seeding test users | 60 | Address |
+| Refused webhooks; valid payments are never counted | 300 | Address |
+| Requests refused with 401 | 300 | Address |
+
 - Unexpected errors return a generic message; details stay in the logs.
 - The database accepts connections only from Render's address ranges.
 - The evaluation hook and demo hand out tokens for test users to anyone. That is their purpose, so
