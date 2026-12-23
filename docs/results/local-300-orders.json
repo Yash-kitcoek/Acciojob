@@ -1,6 +1,6 @@
 {
   "target": "http://localhost:4998",
-  "at": "2026-12-23T10:05:24.572Z",
+  "at": "2026-12-23T10:54:07.105Z",
   "simulator": {
     "node": "v24.18.0",
     "cpu": "AMD Ryzen 7 7435HS",
@@ -8,13 +8,17 @@
     "memoryGb": 16,
     "seed": 1
   },
-  "commit": "a427146-dirty",
+  "commit": {
+    "simulator": "5d1eca0",
+    "dirty": false,
+    "server": null
+  },
   "orders": 300,
   "windowSeconds": 120,
   "created": {
     "total": 300,
     "inWindow": 300,
-    "lastAtSeconds": 112.4
+    "lastAtSeconds": 112.5
   },
   "paid": {
     "total": 300,
@@ -26,49 +30,57 @@
     "inWindow": 300,
     "lastAtSeconds": 112.5
   },
-  "ordersAccepted": 300,
+  "ordersAcceptedByRider": 300,
+  "ordersOfOthersAccepted": 0,
   "riders": 100,
-  "totalSeconds": 131,
+  "totalSeconds": 151,
   "delivered": 300,
+  "deliveredButAnswerLost": 0,
   "notDelivered": 0,
   "undeliveredByStatus": {},
-  "offers": 307,
-  "offersLeftToExpire": 7,
+  "offers": 310,
+  "offersLeftToExpire": 10,
   "doubleAssignments": 0,
   "capacityViolations": 0,
   "ordersNotMatchingServer": 0,
   "slotsNotReleased": 0,
-  "serverChecks": {
-    "double_assignments": 0,
-    "capacity_violations": 0,
-    "slot_mismatches": 0,
-    "outbox_failed": 0,
-    "stalled_jobs": 0
+  "wholeServer": {
+    "allTime": {
+      "double_assignments": 0,
+      "capacity_violations": 0,
+      "slot_mismatches": 0,
+      "reservations_without_rider": 0,
+      "outbox_failed": 0,
+      "stalled_jobs": 0
+    },
+    "afterRun": {
+      "riders_online": 100,
+      "riders_at_capacity": 0,
+      "orders_searching": 0,
+      "orders_search_stopped": 0,
+      "oldest_waiting_ms": 0,
+      "queue_backlog": 0,
+      "offers_overdue": 0,
+      "outbox_oldest_pending_ms": 0,
+      "slots_reserved": 0
+    }
   },
-  "serverNow": {
-    "riders_online": 100,
-    "riders_at_capacity": 0,
-    "orders_without_rider": 0,
-    "oldest_waiting_ms": 0,
-    "queue_backlog": 0,
-    "offers_overdue": 0,
-    "outbox_oldest_pending_ms": 0,
-    "slots_reserved": 0
-  },
-  "serverReadyToOfferMs": {
-    "samples": 320,
-    "average": 540,
-    "p50": 532,
-    "p95": 976
-  },
-  "requests": 16915,
+  "requests": 20398,
   "requestsPerSecond": 129,
   "errorRatePercent": 0,
+  "readyToFirstOfferMs": {
+    "samples": 300,
+    "average": 535,
+    "p50": 555,
+    "p95": 975,
+    "max": 1051
+  },
   "readyToAcceptedMs": {
-    "average": 2312,
-    "p50": 1286,
-    "p95": 2153,
-    "max": 32227
+    "samples": 300,
+    "average": 2282,
+    "p50": 1308,
+    "p95": 2087,
+    "max": 62256
   },
   "unexpectedResponses": {}
 }
