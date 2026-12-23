@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate, AuthRequest } from '../../middleware/auth';
 import { validate } from '../../middleware/validate';
 import { ForbiddenError } from '../../shared/errors';
+import { getMetrics } from '../ops/ops.service';
 import { objectId } from '../orders/order.validation';
 import { demoService } from './demo.service';
 
@@ -35,6 +36,15 @@ router.post(
     }
   }
 );
+
+/** Totals only, so the demo's operations page needs no admin token. */
+router.get('/metrics', async (_req, res, next) => {
+  try {
+    res.json(await getMetrics());
+  } catch (error) {
+    next(error);
+  }
+});
 
 router.post('/race', authenticate, requireDemoCustomer, async (req: AuthRequest, res, next) => {
   try {

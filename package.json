@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.check.json",
     "lint": "eslint src scripts tests --ext .ts --max-warnings 0",
     "format": "prettier --write \"src/**/*.ts\"",
+    "sign-webhook": "tsx scripts/sign-webhook.ts",
     "simulate": "tsx scripts/simulate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:indexes": "tsx scripts/create-indexes.ts",

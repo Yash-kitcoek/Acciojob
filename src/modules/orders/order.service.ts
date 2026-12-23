@@ -4,6 +4,7 @@ import { Order, IOrder, IOrderItem } from './order.model';
 import { IdempotencyRecord } from './idempotency.model';
 import { OutboxEvent } from '../../events/outbox.model';
 import { Assignment } from '../dispatch/assignment.model';
+import { IOffer } from '../dispatch/offer.model';
 import { offerService } from '../dispatch/offer.service';
 import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
@@ -140,6 +141,7 @@ export class OrderService {
    * the dispatch event commit together, so capacity is released exactly once.
    */
   async updateStatus(orderId: string, to: OrderStatus, actor: JWTPayload): Promise<IOrder> {
+    let cancelledOffer: IOffer | null = null;
     const order = await mongoose.connection.transaction(async (session) => {
       const order = await Order.findById(orderId).session(session);
       if (!order) {
@@ -174,7 +176,11 @@ export class OrderService {
         );
       }
       if (to === OrderStatus.CANCELLED) {
-        await offerService.closePendingOffer({ orderId }, OfferStatus.CANCELLED, session);
+        cancelledOffer = await offerService.closePendingOffer(
+          { orderId },
+          OfferStatus.CANCELLED,
+          session
+        );
         order.dispatchStatus = DispatchStatus.NOT_QUEUED;
       }
       await order.save({ session });
@@ -182,9 +188,11 @@ export class OrderService {
       return order;
     });
     
-    if (to === OrderStatus.CANCELLED) offerService.forgetOpenOffers();
+    // TypeScript cannot see the assignment inside the callback above
+    const { riderId } = (cancelledOffer as IOffer | null) ?? {};
+    if (riderId) offerService.offersChanged(riderId);
     logger.info('Order status updated', { orderId, status: order.status, actor: actor.userId });
-    trackingHub.notify(orderId);
+    trackingHub.orderChanged(orderId);
     return order;
   }
   

@@ -81,6 +81,12 @@ tr.offered td { background: #fdeeea; }
 .pin.place { border-radius: 8px; background: var(--ink); border-color: #fff; color: #fff; width: auto; padding: 0 .5rem; font-size: .8rem; }
 .leaflet-marker-icon.moving { transition: transform 3s linear; }
 
+main.ops { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+main.ops h2 { margin-bottom: .5rem; }
+main.ops th { border-top: 1px solid var(--line); white-space: normal; }
+main.ops td { text-align: right; font-weight: 600; }
+main.ops #state { grid-column: 1 / -1; color: var(--muted); }
+
 @media (prefers-reduced-motion: reduce) { .leaflet-marker-icon.moving { transition: none; } }
 @media (max-width: 860px) {
   main { grid-template-columns: minmax(0, 1fr); padding: 0 .75rem 1rem; }

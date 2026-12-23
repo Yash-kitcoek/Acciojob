@@ -6,7 +6,13 @@ import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env';
 import { errorHandler } from './middleware/error-handler';
 import { requestId } from './middleware/request-id';
-import { apiLimiter, demoLimiter } from './middleware/rate-limit';
+import {
+  apiLimiter,
+  authFailureLimiter,
+  demoLimiter,
+  evaluationLimiter,
+  webhookLimiter,
+} from './middleware/rate-limit';
 
 // Routes
 import healthRoutes from './modules/health/health.routes';
@@ -14,6 +20,7 @@ import orderRoutes from './modules/orders/order.routes';
 import riderRoutes from './modules/riders/rider.routes';
 import paymentRoutes from './modules/payments/payment.routes';
 import evaluationRoutes from './modules/evaluation/evaluation.routes';
+import opsRoutes from './modules/ops/ops.routes';
 import supportRoutes from './modules/support/support.routes';
 import { openapi } from './docs/openapi';
 import demoRoutes from './modules/demo/demo.routes';
@@ -47,10 +54,10 @@ export function createApp(): Application {
   
   // Before express.json, because the signature covers the raw body, and before the rate
   // limiter, because every payment arrives from the provider's few addresses
-  app.use('/api/payments', paymentRoutes);
+  app.use('/api/payments', webhookLimiter, paymentRoutes);
   
   // Rate limiting
-  app.use('/api', apiLimiter);
+  app.use('/api', authFailureLimiter, apiLimiter);
   
   // Body parsing
   app.use(express.json({ limit: '1mb' }));
@@ -60,12 +67,13 @@ export function createApp(): Application {
   app.use('/api/orders', orderRoutes);
   app.use('/api/riders', riderRoutes);
   app.use('/api/support', supportRoutes);
+  app.use('/api/ops', opsRoutes);
   
   app.get('/openapi.json', (_req, res) => res.json(openapi));
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
   
   if (env.ENABLE_EVAL_ACTORS === 'true') {
-    app.use('/api/eval', evaluationRoutes);
+    app.use('/api/eval', evaluationLimiter, evaluationRoutes);
   }
   
   if (env.DEMO_MODE === 'true') {

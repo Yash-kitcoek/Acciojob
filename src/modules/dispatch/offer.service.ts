@@ -5,11 +5,12 @@ import { ConflictError, isDuplicateKey, NotFoundError } from '../../shared/error
 import { logger } from '../../shared/logger';
 import { DispatchStatus, EventType, OfferStatus, OrderStatus } from '../../shared/types';
 import { IOrder, Order } from '../orders/order.model';
-import { IRider, onlineCutoff, Rider } from '../riders/rider.model';
+import { onlineCutoff, Rider } from '../riders/rider.model';
 import { riderService } from '../riders/rider.service';
 import { trackingHub } from '../tracking/tracking.hub';
 import { Assignment } from './assignment.model';
-import { DispatchAttempt } from './dispatch-attempt.model';
+import { auditService } from './audit.service';
+import { ICandidate } from './dispatch-attempt.model';
 import { IOffer, Offer } from './offer.model';
 
 export interface DispatchResult {
@@ -47,43 +48,51 @@ export class OfferService {
       env.DISPATCH_INITIAL_RADIUS_METERS * 2 ** (attemptNo - 1),
       env.DISPATCH_MAX_RADIUS_METERS
     );
+    const alreadyOffered = await Offer.distinct('riderId', { orderId });
     const candidates = await riderService.findNearbyEligibleRiders(
       order.restaurantLocation.coordinates,
       order.capacityUnits,
       radius,
-      await Offer.distinct('riderId', { orderId })
+      alreadyOffered
     );
-    
-    for (const rider of candidates) {
-      const result = await this.createOffer(order, rider, attemptNo, candidates.length);
-      if (result?.offer) this.forgetOpenOffers();
-      if (result) return result;
-    }
-    
-    await Promise.all([
-      Order.updateOne(
-        { _id: orderId, ...needsRider, dispatchStatus: { $ne: DispatchStatus.OFFER_PENDING } },
-        { dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }
-      ),
-      DispatchAttempt.create({
+    const waitedMs = Date.now() - (order.readyAt ?? order.updatedAt).getTime();
+    const tried: ICandidate[] = [];
+    const record = () =>
+      auditService.recordSearch({
         orderId,
         attemptNo,
-        reason: 'No eligible rider',
-        candidateCount: candidates.length,
-      }),
-    ]);
+        pickup: order.restaurantLocation.coordinates,
+        requiredUnits: order.capacityUnits,
+        radiusMeters: radius,
+        alreadyOffered,
+        tried,
+        waitedMs: alreadyOffered.length === 0 && tried.at(-1)?.decision === 'OFFERED' ? waitedMs : undefined,
+      });
     
-    const waitedMs = Date.now() - (order.readyAt ?? order.updatedAt).getTime();
+    for (const { id: riderId, distanceMeters } of candidates) {
+      const result = await this.createOffer(order, riderId);
+      if (!result) {
+        tried.push({ riderId, distanceMeters, decision: 'SKIPPED', reason: 'RESERVATION_CONFLICT' });
+        continue;
+      }
+      if (result.offer) {
+        this.offersChanged(riderId);
+        tried.push({ riderId, distanceMeters, decision: 'OFFERED', reason: 'NEAREST_ELIGIBLE' });
+        await record();
+      }
+      return result;
+    }
+    
+    await Order.updateOne(
+      { _id: orderId, ...needsRider, dispatchStatus: { $ne: DispatchStatus.OFFER_PENDING } },
+      { dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }
+    );
+    await record();
     return { reason: 'No eligible rider', retry: waitedMs < env.DISPATCH_GIVE_UP_MINUTES * 60000 };
   }
   
   /** Reserves a slot and creates the offer together. Returns null when this rider is not free. */
-  private async createOffer(
-    order: IOrder,
-    rider: IRider,
-    attemptNo: number,
-    candidateCount: number
-  ): Promise<DispatchResult | null> {
+  private async createOffer(order: IOrder, riderId: string): Promise<DispatchResult | null> {
     try {
       return await mongoose.connection.transaction(async (session) => {
         // On a retry another worker has usually won already; leave without touching the rider
@@ -95,7 +104,7 @@ export class OfferService {
         // Checked again here because the rider may have changed since the search
         const reserved = await Rider.updateOne(
           {
-            _id: rider._id,
+            _id: riderId,
             isOnline: true,
             lastPingAt: { $gt: onlineCutoff() },
             availableCapacityUnits: { $gte: order.capacityUnits },
@@ -119,27 +128,14 @@ export class OfferService {
           [
             {
               orderId: order.id,
-              riderId: rider.id,
+              riderId,
               reservedUnits: order.capacityUnits,
               expiresAt: new Date(Date.now() + env.OFFER_TTL_SECONDS * 1000),
             },
           ],
           { session }
         );
-        await DispatchAttempt.create(
-          [
-            {
-              orderId: order.id,
-              attemptNo,
-              reason: 'Offered',
-              candidateCount,
-              selectedRiderId: rider.id,
-              success: true,
-            },
-          ],
-          { session }
-        );
-        logger.info('Order offered', { orderId: order.id, riderId: rider.id, offerId: offer.id });
+        logger.info('Order offered', { orderId: order.id, riderId, offerId: offer.id });
         return { offer, reason: 'Offered' };
       });
     } catch (error) {
@@ -179,9 +175,9 @@ export class OfferService {
       return offer!;
     });
     
-    this.forgetOpenOffers();
+    this.offersChanged(riderId);
     logger.info('Offer accepted', { orderId: offer.orderId, riderId, offerId });
-    trackingHub.notify(offer.orderId);
+    trackingHub.orderChanged(offer.orderId);
     return offer;
   }
   
@@ -212,9 +208,9 @@ export class OfferService {
     return overdue.length;
   }
   
-  private async expireOffer({ id, orderId }: IOffer): Promise<void> {
-    await mongoose.connection.transaction(async (session) => {
-      if (!(await this.closePendingOffer({ _id: id }, OfferStatus.EXPIRED, session))) return;
+  private async expireOffer({ id, orderId, riderId }: IOffer): Promise<void> {
+    const expired = await mongoose.connection.transaction(async (session) => {
+      if (!(await this.closePendingOffer({ _id: id }, OfferStatus.EXPIRED, session))) return false;
       
       const updated = await Order.updateOne(
         { _id: orderId, ...needsRider },
@@ -227,28 +223,36 @@ export class OfferService {
           { session }
         );
       }
+      return true;
     });
+    if (!expired) return;
+    
+    this.offersChanged(riderId);
+    await auditService.recordExpiry(orderId, riderId);
   }
   
-  /** Ends a live offer and gives its slot back. The PENDING condition makes that happen once. */
+  /**
+   * Ends a live offer and gives its slot back. The PENDING condition makes that happen once.
+   * Returns the offer that ended; call offersChanged for its rider after the commit.
+   */
   async closePendingOffer(
     filter: { _id: string } | { orderId: string },
     status: OfferStatus.EXPIRED | OfferStatus.CANCELLED,
     session: ClientSession
-  ): Promise<boolean> {
+  ): Promise<IOffer | null> {
     const offer = await Offer.findOneAndUpdate(
       { ...filter, status: OfferStatus.PENDING },
       { status, respondedAt: new Date() },
       { session }
     );
-    if (!offer) return false;
+    if (!offer) return null;
     
     await Rider.updateOne(
       { _id: offer.riderId },
       { $inc: { availableCapacityUnits: offer.reservedUnits } },
       { session }
     );
-    return true;
+    return offer;
   }
   
   /**
@@ -265,16 +269,17 @@ export class OfferService {
         .lean<OpenOffer[]>()
         .exec();
       this.openOffers = read;
-      read.catch(() => this.forgetOpenOffers()); // so the next request tries again
+      read.catch(() => { this.openOffers = null; }); // so the next request tries again
     }
     const now = Date.now();
     const offers = await this.openOffers;
     return offers.filter((o) => o.riderId === riderId && o.expiresAt.getTime() > now);
   }
   
-  /** Call after changing offers, so this process never shows its own change late. */
-  forgetOpenOffers(): void {
+  /** Call after a commit that changed a rider's offers: tells the rider and drops the shared read. */
+  offersChanged(riderId: string): void {
     this.openOffers = null;
+    trackingHub.offersChanged(riderId);
   }
 }
 

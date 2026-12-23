@@ -44,6 +44,11 @@ const envSchema = z.object({
   PREPARATION_THRESHOLD_MINUTES: z.coerce.number().default(20),
   ENABLE_EVAL_ACTORS: z.enum(['true', 'false']).default('false'),
   DEMO_MODE: z.enum(['true', 'false']).default('false'),
+  RATE_LIMIT_AUTH_FAILURES: z.coerce.number().default(300),
+  RATE_LIMIT_WEBHOOK_FAILURES: z.coerce.number().default(300),
+  RATE_LIMIT_EVALUATION: z.coerce.number().default(60),
+  RATE_LIMIT_SUPPORT: z.coerce.number().default(30),
+  RATE_LIMIT_LOCATION: z.coerce.number().default(120),
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(1200),
 });
 

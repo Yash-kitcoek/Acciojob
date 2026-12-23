@@ -2,6 +2,7 @@ import { Response, NextFunction } from 'express';
 import { IRider, onlineCutoff } from './rider.model';
 import { riderService } from './rider.service';
 import { AuthRequest } from '../../middleware/auth';
+import { trackingHub } from '../tracking/tracking.hub';
 import { offerService } from '../dispatch/offer.service';
 
 /** What dispatch sees: a rider who switched on but fell silent for 60 seconds is offline. */
@@ -45,6 +46,14 @@ export class RiderController {
     try {
       const offers = await offerService.getOpenOffers(req.params.id);
       res.json({ offers: offers.map((o) => ({ offer_id: o._id, order_id: o.orderId })) });
+    } catch (error) {
+      next(error);
+    }
+  }
+  
+  async streamOffers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      await trackingHub.addClient(`rider:${req.params.id}`, res);
     } catch (error) {
       next(error);
     }

@@ -178,6 +178,37 @@ export const openapi = {
         },
       },
     },
+    '/api/orders/{id}/dispatch': {
+      get: {
+        tags: ['Operations'],
+        summary: 'Why each rider was offered an order or passed over (its restaurant, admin)',
+        description: 'Kept for 7 days. Distances only, no positions.',
+        parameters: [pathParam('id')],
+        ...responses(200, 'Decisions', object({
+          order_id: id,
+          dispatch_status: dispatchStatus,
+          decisions: list(object({
+            at: string,
+            outcome: { type: 'string', enum: ['OFFERED', 'NO_CANDIDATES', 'OFFER_EXPIRED'] },
+            attempt: integer,
+            radius_meters: nullable(integer),
+            candidates: list(object({
+              rider_id: id,
+              distance_meters: nullable(integer),
+              decision: { type: 'string', enum: ['OFFERED', 'SKIPPED'] },
+              reason: { type: 'string', enum: ['NEAREST_ELIGIBLE', 'OFFLINE', 'STALE_LOCATION', 'INSUFFICIENT_CAPACITY', 'ALREADY_OFFERED', 'RESERVATION_CONFLICT', 'OFFER_EXPIRED'] },
+            })),
+          })),
+        }), [400, 401, 403, 404]),
+      },
+    },
+    '/api/ops/metrics': {
+      get: {
+        tags: ['Operations'],
+        summary: 'Totals and dispatch times for the last 24 hours (admin)',
+        ...responses(200, 'Metrics', { type: 'object' }, [401, 403]),
+      },
+    },
     '/api/riders/me': {
       get: {
         tags: ['Riders'],
@@ -216,6 +247,18 @@ export const openapi = {
         summary: 'List your open offers',
         parameters: [pathParam('id')],
         ...responses(200, 'Offers', object({ offers: list(object({ offer_id: id, order_id: id })) }), [400, 401, 403]),
+      },
+    },
+    '/api/riders/{id}/offers/stream': {
+      get: {
+        tags: ['Riders'],
+        summary: 'Hear about offers at once (Server-Sent Events)',
+        description: 'Sends the complete list of open offers on connecting and after every change. It never assigns an order: accept with the route below.',
+        parameters: [pathParam('id')],
+        responses: {
+          200: { description: 'Event stream', content: { 'text/event-stream': { schema: object({ offers: list(object({ offer_id: id, order_id: id, expires_at: string })) }) } } },
+          403: { description: ERRORS[403], ...json(ref('Error')) },
+        },
       },
     },
     '/api/riders/{id}/offers/{offerId}/accept': {
@@ -260,8 +303,9 @@ export const openapi = {
           delay: object({
             reason: {
               type: 'string',
-              enum: ['AWAITING_PAYMENT', 'RESTAURANT_PREPARATION_DELAY', 'RIDER_SEARCH_DELAY', 'WAITING_FOR_PICKUP', 'RIDER_EN_ROUTE', 'LOCATION_STALE', 'NO_DELAY_OBSERVED', 'ORDER_CLOSED', 'INSUFFICIENT_DATA'],
+              enum: ['AWAITING_PAYMENT', 'RESTAURANT_PREPARATION_DELAY', 'RIDER_SEARCH_DELAY', 'RIDER_OFFER_EXPIRED', 'WAITING_FOR_PICKUP', 'RIDER_EN_ROUTE', 'LOCATION_STALE', 'NO_DELAY_OBSERVED', 'ORDER_CLOSED', 'UNKNOWN_OR_INSUFFICIENT_DATA'],
             },
+            confidence: { type: 'string', enum: ['HIGH', 'MEDIUM', 'NONE'] },
             evidence: list(string),
           }),
         }), [400, 401, 404, 429]),

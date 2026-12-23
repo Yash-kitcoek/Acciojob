@@ -55,13 +55,14 @@ export class TrackingService {
   calculateETA(path: Coordinates[]): number {
     const distanceKm = path
       .slice(1)
-      .reduce((sum, point, i) => sum + this.haversineDistance(path[i], point), 0);
+      .reduce((sum, point, i) => sum + this.distanceKm(path[i], point), 0);
     const minutes =
       Math.ceil((distanceKm / env.ETA_ASSUMED_SPEED_KMPH) * 60) + env.ETA_BUFFER_MINUTES;
     return Math.max(minutes, env.ETA_MIN_MINUTES);
   }
   
-  private haversineDistance([lon1, lat1]: Coordinates, [lon2, lat2]: Coordinates): number {
+  /** Straight-line (haversine) distance. */
+  distanceKm([lon1, lat1]: Coordinates, [lon2, lat2]: Coordinates): number {
     const R = 6371; // Earth's radius in km
     const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
     const dLat = toRadians(lat2 - lat1);

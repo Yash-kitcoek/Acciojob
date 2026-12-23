@@ -31,6 +31,8 @@ type Actor = { id: string; token: string };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const any = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
 
+let requests = 0;
+let offersSeen = 0;
 const failures: Record<string, number> = {};
 const fail = (what: string) => { failures[what] = (failures[what] ?? 0) + 1; };
 
@@ -41,6 +43,7 @@ async function call(
   body?: object | string,
   headers = {}
 ): Promise<{ status: number; body: Partial<Json> }> {
+  requests++;
   try {
     const response = await fetch(BASE_URL + path, {
       method,
@@ -120,6 +123,7 @@ async function rideLoop(rider: Actor) {
     const { body } = await call('GET', `/api/riders/${rider.id}/offers`, rider.token);
     for (const { offer_id: offerId, order_id: orderId } of body.offers ?? []) {
       if (ignoredOffers.has(offerId)) continue;
+      offersSeen++;
       if (Math.random() < IGNORE_RATE) {
         ignoredOffers.add(offerId);
         ignored++;
@@ -188,18 +192,29 @@ async function main() {
   
   waits.sort((a, b) => a - b);
   const percentile = (p: number) => waits[Math.min(waits.length - 1, Math.floor(waits.length * p))];
+  const failed = Object.values(failures).reduce((a, b) => a + b, 0);
   const result = {
+    target: BASE_URL,
+    node: process.version,
     orders: ORDERS,
+    ordersCreated: customers.size,
     riders: RIDERS,
     ordersPlacedInSeconds: Math.round(placedIn),
     totalSeconds: Math.round((Date.now() - startedAt) / 1000),
     delivered,
-    offersIgnored: ignored,
+    pending: ORDERS - delivered,
+    offers: offersSeen,
+    offersLeftToExpire: ignored,
     doubleAssignments: [...acceptedBy.values()].filter((riders) => riders.length > 1).length,
     capacityViolations: overCapacity,
     ordersNotMatchingServer: mismatched,
     slotsNotReleased: slots.filter((free) => free !== CAPACITY).length,
-    readyToAcceptedMs: { p50: percentile(0.5), p95: percentile(0.95), max: waits[waits.length - 1] },
+    requests,
+    errorRatePercent: Number(((100 * failed) / requests).toFixed(2)),
+    readyToAcceptedMs: {
+      average: Math.round(waits.reduce((a, b) => a + b, 0) / waits.length),
+      p50: percentile(0.5), p95: percentile(0.95), max: waits[waits.length - 1],
+    },
     unexpectedResponses: failures,
   };
   console.log(JSON.stringify(result, null, 2));

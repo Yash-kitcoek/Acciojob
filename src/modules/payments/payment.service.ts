@@ -105,7 +105,7 @@ export class PaymentService {
     }
     
     logger.info('Payment accepted', { orderId, eventId: event.id });
-    trackingHub.notify(orderId);
+    trackingHub.orderChanged(orderId);
     return orderId;
   }
 }

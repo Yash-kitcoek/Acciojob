@@ -3,6 +3,8 @@ import { AddressInfo } from 'net';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
+import { offerService } from '../../src/modules/dispatch/offer.service';
+import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { trackingHub } from '../../src/modules/tracking/tracking.hub';
 import { TrackingSnapshot, trackingService } from '../../src/modules/tracking/tracking.service';
@@ -13,11 +15,11 @@ const server = createServer(app);
 const open: AbortController[] = [];
 
 /** Opens a tracking stream and collects what it sends. */
-async function track(orderId: string, bearer = token('customer', 'customer-1')) {
+async function track(id: string, bearer = token('customer', 'customer-1'), path = 'orders/:id/track') {
   const controller = new AbortController();
   open.push(controller);
   const { port } = server.address() as AddressInfo;
-  const response = await fetch(`http://localhost:${port}/api/orders/${orderId}/track`, {
+  const response = await fetch(`http://localhost:${port}/api/${path.replace(':id', id)}`, {
     headers: { Authorization: `Bearer ${bearer}` },
     signal: controller.signal,
   });
@@ -90,7 +92,7 @@ describe('GET /api/orders/:id/track', () => {
     const first = await track(order.id);
     await waitFor(async () => first.events.length === 1);
     first.close();
-    await waitFor(async () => trackingHub.clientCount(order.id) === 0);
+    await waitFor(async () => trackingHub.clientCount(`order:${order.id}`) === 0);
 
     await request(app)
       .post(`/api/orders/${order.id}/status`)
@@ -99,6 +101,37 @@ describe('GET /api/orders/:id/track', () => {
     const second = await track(order.id);
     await waitFor(async () => second.events.length === 1);
     expect(second.events[0].status).toBe('READY');
+  });
+
+  it('sends every change to all clients but not GPS noise', async () => {
+    const rider = await createRider();
+    const order = await createOrder();
+    await dispatchAndAccept(order.id);
+    const streams = await Promise.all([1, 2, 3].map(() => track(order.id)));
+    await waitFor(async () => streams.every(({ events }) => events.length === 1));
+
+    await ping(rider.id, { lat: 18.52043, lng: 73.8567 }); // about 3 metres
+    await ping(rider.id, { lat: 18.55, lng: 73.8567 });
+    await waitFor(async () => streams.every(({ events }) => last(events).rider?.lat === 18.55));
+    for (const { events } of streams) expect(events).toHaveLength(2);
+  });
+
+  it('tells a rider about an offer at once, and that it is gone after accepting', async () => {
+    const rider = await createRider();
+    const stream = await track(rider.id, token('rider', rider.id), 'riders/:id/offers/stream');
+    const events = stream.events as unknown as { offers: { offer_id: string; order_id: string }[] }[];
+    await waitFor(async () => events.length === 1);
+    expect(events[0]).toEqual({ offers: [] });
+
+    const order = await createOrder();
+    const { offer } = await offerService.dispatchOrder(order.id);
+    await waitFor(async () => events.at(-1)!.offers[0]?.offer_id === offer!.id);
+    expect((await Order.findById(order.id))!.assignedRiderId).toBeUndefined(); // telling is not assigning
+    await offerService.acceptOffer(offer!.id, rider.id);
+    await waitFor(async () => events.at(-1)!.offers.length === 0);
+
+    const other = await track(rider.id, token('rider', 'someone-else'), 'riders/:id/offers/stream');
+    expect(other.response.status).toBe(403);
   });
 
   it('keeps quiet connections open with heartbeats', async () => {
@@ -111,7 +144,7 @@ describe('GET /api/orders/:id/track', () => {
     expect((await track(order.id, token('customer', 'someone-else'))).response.status).toBe(403);
     expect((await track(order.id, 'nonsense')).response.status).toBe(401);
     expect((await track('0'.repeat(24))).response.status).toBe(404);
-    expect(trackingHub.clientCount(order.id)).toBe(0);
+    expect(trackingHub.clientCount(`order:${order.id}`)).toBe(0);
   });
 
   it('marks an old position as stale and gives no ETA for it', async () => {

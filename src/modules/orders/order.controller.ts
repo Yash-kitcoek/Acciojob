@@ -1,6 +1,7 @@
 import { Response, NextFunction } from 'express';
 import { IOrder } from './order.model';
 import { orderService } from './order.service';
+import { auditService } from '../dispatch/audit.service';
 import { AuthRequest, canViewOrder } from '../../middleware/auth';
 import { ForbiddenError } from '../../shared/errors';
 import { GeoPoint } from '../../shared/types';
@@ -51,6 +52,35 @@ export class OrderController {
       }
       
       res.json(toJson(order));
+    } catch (error) {
+      next(error);
+    }
+  }
+  
+  async getDispatch(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const order = await orderService.getOrder(req.params.id);
+      if (!canViewOrder(req.user!, order)) {
+        throw new ForbiddenError('You can only access your own orders');
+      }
+      
+      const decisions = await auditService.getDecisions(order.id);
+      res.json({
+        order_id: order.id,
+        dispatch_status: order.dispatchStatus,
+        decisions: decisions.map((d) => ({
+          at: d.createdAt,
+          outcome: d.outcome,
+          attempt: d.attemptNo,
+          radius_meters: d.radiusMeters ?? null,
+          candidates: d.candidates.map((c) => ({
+            rider_id: c.riderId,
+            distance_meters: c.distanceMeters ?? null,
+            decision: c.decision,
+            reason: c.reason,
+          })),
+        })),
+      });
     } catch (error) {
       next(error);
     }

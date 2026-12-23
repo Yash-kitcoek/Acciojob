@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import { onlineCutoff, Rider, IRider } from './rider.model';
 import { Order } from '../orders/order.model';
 import { trackingHub } from '../tracking/tracking.hub';
@@ -5,6 +6,16 @@ import { OrderStatus } from '../../shared/types';
 import { NotFoundError, ValidationError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 import { env } from '../../config/env';
+
+export interface NearbyRider {
+  id: string;
+  distanceMeters: number;
+  isOnline: boolean;
+  lastPingAt: Date;
+  availableCapacityUnits: number;
+}
+
+const FORGET_AFTER_MS = 10 * 60 * 1000;
 
 export class RiderService {
   async getRider(riderId: string): Promise<IRider> {
@@ -64,7 +75,7 @@ export class RiderService {
         assignedRiderId: riderId,
         status: { $in: [OrderStatus.READY, OrderStatus.PICKED_UP] },
       }).select('_id');
-      for (const order of orders) trackingHub.notify(order.id);
+      for (const order of orders) trackingHub.orderChanged(order.id);
     } catch (error) {
       // The ping is already saved; a failed notification must not reject it
       logger.error('Failed to notify tracked orders', { riderId, error });
@@ -73,23 +84,55 @@ export class RiderService {
   
   /** Online, heard from recently, with room, and not excluded; nearest first. */
   async findNearbyEligibleRiders(
-    [lng, lat]: [number, number],
+    pickup: [number, number],
     requiredCapacity: number,
     radiusMeters: number,
     excludedRiderIds: string[]
-  ): Promise<IRider[]> {
-    return Rider.find({
-      _id: { $nin: excludedRiderIds },
-      location: {
-        $near: {
-          $geometry: { type: 'Point', coordinates: [lng, lat] },
-          $maxDistance: radiusMeters,
-        },
-      },
+  ): Promise<NearbyRider[]> {
+    return this.searchNear(pickup, radiusMeters, excludedRiderIds, env.DISPATCH_MAX_CANDIDATES, {
       isOnline: true,
       lastPingAt: { $gt: onlineCutoff() },
       availableCapacityUnits: { $gte: requiredCapacity },
-    }).limit(env.DISPATCH_MAX_CANDIDATES);
+    });
+  }
+  
+  /** Everyone nearby, eligible or not, except riders who stopped pinging long ago. */
+  async findNearbyRiders(
+    pickup: [number, number],
+    radiusMeters: number,
+    excludedRiderIds: string[],
+    limit: number
+  ): Promise<NearbyRider[]> {
+    return this.searchNear(pickup, radiusMeters, excludedRiderIds, limit, {
+      lastPingAt: { $gt: new Date(Date.now() - FORGET_AFTER_MS) },
+    });
+  }
+  
+  private async searchNear(
+    pickup: [number, number],
+    maxDistance: number,
+    excludedRiderIds: string[],
+    limit: number,
+    query: object
+  ): Promise<NearbyRider[]> {
+    const riders = await Rider.aggregate<NearbyRider & { _id: Types.ObjectId }>([
+      {
+        $geoNear: {
+          near: { type: 'Point', coordinates: pickup },
+          key: 'location',
+          distanceField: 'distanceMeters',
+          maxDistance,
+          query: { ...query, _id: { $nin: excludedRiderIds.map((id) => new Types.ObjectId(id)) } },
+        },
+      },
+      { $limit: limit },
+      { $project: { isOnline: 1, lastPingAt: 1, availableCapacityUnits: 1, distanceMeters: 1 } },
+    ]);
+    return riders.map(({ _id, ...rider }) => ({
+      ...rider,
+      id: _id.toString(),
+      distanceMeters: Math.round(rider.distanceMeters),
+    }));
   }
 }
 

@@ -35,6 +35,14 @@ router.get(
   (req, res, next) => trackingController.trackOrder(req, res, next)
 );
 
+// Why each rider was offered the order or passed over
+router.get(
+  '/:id/dispatch',
+  requireRole('restaurant', 'admin'),
+  validate(orderIdSchema),
+  (req, res, next) => orderController.getDispatch(req, res, next)
+);
+
 // Who may make which change is decided in order.service.ts
 router.post(
   '/:id/status',

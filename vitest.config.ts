@@ -18,6 +18,7 @@ export default defineConfig({
       OFFER_TTL_SECONDS: '30',
       DISPATCH_RETRY_BACKOFF_MS: '50',
       RATE_LIMIT_MAX_REQUESTS: '1000',
+      RATE_LIMIT_EVALUATION: '60',
       PAYMENT_WEBHOOK_SECRET: 'test-only-webhook-secret',
       ENABLE_EVAL_ACTORS: 'true',
       SUPPORT_AI_API_KEY: '', // tests never call the real API, even if .env has a key

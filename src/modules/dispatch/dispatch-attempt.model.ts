@@ -1,32 +1,45 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export type DispatchOutcome = 'OFFERED' | 'NO_CANDIDATES' | 'OFFER_EXPIRED';
+
+export type CandidateReason =
+  | 'NEAREST_ELIGIBLE'
+  | 'OFFLINE'
+  | 'STALE_LOCATION'
+  | 'INSUFFICIENT_CAPACITY'
+  | 'ALREADY_OFFERED'
+  | 'RESERVATION_CONFLICT'
+  | 'OFFER_EXPIRED';
+
+export interface ICandidate {
+  riderId: string;
+  distanceMeters?: number;
+  decision: 'OFFERED' | 'SKIPPED';
+  reason: CandidateReason;
+}
+
+/** Why a search ended as it did. Distances are kept, positions are not. */
 export interface IDispatchAttempt extends Document {
   orderId: string;
   attemptNo: number;
-  reason: string;
-  candidateCount: number;
-  selectedRiderId?: string;
-  success: boolean;
-  error?: string;
+  outcome: DispatchOutcome;
+  radiusMeters?: number;
+  candidates: ICandidate[];
+  waitedMs?: number; // from ready to the order's first offer
   createdAt: Date;
 }
 
-const dispatchAttemptSchema = new Schema<IDispatchAttempt>(
-  {
-    orderId: { type: String, required: true, index: true },
-    attemptNo: { type: Number, required: true },
-    reason: { type: String, required: true },
-    candidateCount: { type: Number, default: 0 },
-    selectedRiderId: { type: String },
-    success: { type: Boolean, default: false },
-    error: { type: String },
-  },
-  {
-    timestamps: { createdAt: true, updatedAt: false },
-  }
-);
-
-dispatchAttemptSchema.index({ orderId: 1, attemptNo: 1 });
+const dispatchAttemptSchema = new Schema<IDispatchAttempt>({
+  orderId: { type: String, required: true, index: true },
+  attemptNo: { type: Number, required: true },
+  outcome: { type: String, enum: ['OFFERED', 'NO_CANDIDATES', 'OFFER_EXPIRED'], required: true },
+  radiusMeters: { type: Number },
+  candidates: [
+    { _id: false, riderId: String, distanceMeters: Number, decision: String, reason: String },
+  ],
+  waitedMs: { type: Number },
+  createdAt: { type: Date, default: Date.now, expires: '7d' },
+});
 
 export const DispatchAttempt = mongoose.model<IDispatchAttempt>(
   'DispatchAttempt',

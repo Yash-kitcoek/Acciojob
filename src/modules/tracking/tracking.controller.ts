@@ -11,7 +11,7 @@ export class TrackingController {
       if (!canViewOrder(req.user!, order)) {
         throw new ForbiddenError('You can only track your own orders');
       }
-      await trackingHub.addClient(order.id, res);
+      await trackingHub.addClient(`order:${order.id}`, res);
     } catch (error) {
       next(error);
     }

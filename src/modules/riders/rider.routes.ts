@@ -53,6 +53,14 @@ router.get(
   (req, res, next) => riderController.getOffers(req, res, next)
 );
 
+// Tells the rider about new offers at once; accepting still goes through the route below
+router.get(
+  '/:id/offers/stream',
+  requireSelf,
+  validate(riderIdSchema),
+  (req, res, next) => riderController.streamOffers(req, res, next)
+);
+
 router.post(
   '/:id/offers/:offerId/accept',
   requireSelf,
