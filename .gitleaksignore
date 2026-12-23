@@ -1,0 +1,2 @@
+# An old testing guide shows a 401 with "Bearer invalid-token". It is not a token.
+c98999af5cac627e657c4f0a385d8a5330c3e6d1:TESTING_CHECKLIST.md:curl-auth-header:343
