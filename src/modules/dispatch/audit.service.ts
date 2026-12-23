@@ -1,7 +1,7 @@
 import { logger } from '../../shared/logger';
 import { onlineCutoff } from '../riders/rider.model';
 import { riderService } from '../riders/rider.service';
-import { CandidateReason, DispatchAttempt, ICandidate, IDispatchAttempt } from './dispatch-attempt.model';
+import { CandidateReason, DispatchAttempt, ICandidate, IDispatchAttempt, LostOffer } from './dispatch-attempt.model';
 
 interface Search {
   orderId: string;
@@ -58,16 +58,16 @@ export class AuditService {
     }
   }
   
-  async recordExpiry(orderId: string, riderId: string): Promise<void> {
+  async recordLostOffer(orderId: string, riderId: string, reason: LostOffer): Promise<void> {
     try {
       await DispatchAttempt.create({
         orderId,
         attemptNo: 0,
-        outcome: 'OFFER_EXPIRED',
-        candidates: [{ riderId, decision: 'SKIPPED', reason: 'OFFER_EXPIRED' }],
+        outcome: reason,
+        candidates: [{ riderId, decision: 'SKIPPED', reason }],
       });
     } catch (error) {
-      logger.error('Failed to record offer expiry', { orderId, error });
+      logger.error('Failed to record lost offer', { orderId, error });
     }
   }
   

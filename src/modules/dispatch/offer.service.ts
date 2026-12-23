@@ -5,7 +5,7 @@ import { ConflictError, isDuplicateKey, NotFoundError } from '../../shared/error
 import { logger } from '../../shared/logger';
 import { DispatchStatus, EventType, OfferStatus, OrderStatus } from '../../shared/types';
 import { IOrder, Order } from '../orders/order.model';
-import { onlineCutoff, Rider } from '../riders/rider.model';
+import { IRider, onlineCutoff, Rider } from '../riders/rider.model';
 import { riderService } from '../riders/rider.service';
 import { trackingHub } from '../tracking/tracking.hub';
 import { Assignment } from './assignment.model';
@@ -21,6 +21,9 @@ export interface DispatchResult {
 
 /** An order that still needs a rider. Every write that depends on this repeats the condition. */
 const needsRider = { status: OrderStatus.READY, assignedRiderId: null };
+
+/** Thrown inside a transaction to undo it when the order was taken or cancelled meanwhile. */
+class OrderGone extends Error {}
 
 type OpenOffer = Pick<IOffer, 'orderId' | 'riderId' | 'expiresAt'> & { _id: unknown };
 
@@ -76,6 +79,7 @@ export class OfferService {
         continue;
       }
       if (result.offer) {
+        logger.info('Order offered', { orderId, riderId, offerId: result.offer.id });
         this.offersChanged(riderId);
         tried.push({ riderId, distanceMeters, decision: 'OFFERED', reason: 'NEAREST_ELIGIBLE' });
         await record();
@@ -119,10 +123,7 @@ export class OfferService {
           { dispatchStatus: DispatchStatus.OFFER_PENDING },
           { session }
         );
-        if (updated.matchedCount === 0) {
-          await session.abortTransaction(); // gives the slot back
-          return { reason: 'Order no longer needs a rider' };
-        }
+        if (updated.matchedCount === 0) throw new OrderGone(); // gives the slot back
         
         const [offer] = await Offer.create(
           [
@@ -135,18 +136,19 @@ export class OfferService {
           ],
           { session }
         );
-        logger.info('Order offered', { orderId: order.id, riderId, offerId: offer.id });
         return { offer, reason: 'Offered' };
       });
     } catch (error) {
+      if (error instanceof OrderGone) return { reason: 'Order no longer needs a rider' };
       if (isDuplicateKey(error)) return { reason: 'Order already has a live offer' };
       throw error;
     }
   }
   
   /**
-   * The only way an order gets a rider. Accept, expiry and cancel all change the same offer
-   * document from PENDING, so exactly one of them wins however close together they run.
+   * The only way an order gets a rider. Accept, expiry, cancel and going offline all change the
+   * same offer document from PENDING, so exactly one of them wins however close they run.
+   * A rider who only stopped pinging may still accept in time: accepting is itself a sign of life.
    */
   async acceptOffer(offerId: string, riderId: string): Promise<IOffer> {
     const offer = await mongoose.connection.transaction(async (session) => {
@@ -209,26 +211,62 @@ export class OfferService {
   }
   
   private async expireOffer({ id, orderId, riderId }: IOffer): Promise<void> {
-    const expired = await mongoose.connection.transaction(async (session) => {
-      if (!(await this.closePendingOffer({ _id: id }, OfferStatus.EXPIRED, session))) return false;
-      
-      const updated = await Order.updateOne(
-        { _id: orderId, ...needsRider },
-        { dispatchStatus: DispatchStatus.QUEUED },
-        { session }
-      );
-      if (updated.matchedCount > 0) {
-        await OutboxEvent.create(
-          [{ aggregateId: orderId, eventType: EventType.OFFER_EXPIRED, payload: { orderId } }],
-          { session }
-        );
-      }
-      return true;
-    });
+    const expired = await mongoose.connection.transaction((session) =>
+      this.passOn(id, orderId, OfferStatus.EXPIRED, session)
+    );
     if (!expired) return;
     
     this.offersChanged(riderId);
-    await auditService.recordExpiry(orderId, riderId);
+    await auditService.recordLostOffer(orderId, riderId, 'OFFER_EXPIRED');
+  }
+  
+  /**
+   * Switches a rider off and passes their unanswered offers to the next rider at once. Both this
+   * and dispatch write the rider, so an offer made at the same moment is either seen here or not made.
+   */
+  async takeRiderOffline(riderId: string): Promise<IRider> {
+    const { rider, orderIds } = await mongoose.connection.transaction(async (session) => {
+      const rider = await Rider.findByIdAndUpdate(
+        riderId,
+        { isOnline: false },
+        { session, returnDocument: 'after' }
+      );
+      if (!rider) throw new NotFoundError('Rider');
+      
+      const orderIds: string[] = [];
+      for (const { id, orderId } of await Offer.find({ riderId, status: OfferStatus.PENDING }).session(session)) {
+        if (await this.passOn(id, orderId, OfferStatus.CANCELLED, session)) orderIds.push(orderId);
+      }
+      return { rider, orderIds };
+    });
+    
+    logger.info('Rider went offline', { riderId, offersPassedOn: orderIds.length });
+    if (orderIds.length === 0) return rider;
+    this.offersChanged(riderId);
+    await Promise.all(orderIds.map((id) => auditService.recordLostOffer(id, riderId, 'RIDER_WENT_OFFLINE')));
+    return (await Rider.findById(riderId)) ?? rider; // with the freed slots
+  }
+  
+  /** Ends an offer that got no answer and queues its order for the next rider. */
+  private async passOn(
+    offerId: string,
+    orderId: string,
+    status: OfferStatus.EXPIRED | OfferStatus.CANCELLED,
+    session: ClientSession
+  ): Promise<boolean> {
+    if (!(await this.closePendingOffer({ _id: offerId }, status, session))) return false;
+    
+    const updated = await Order.updateOne(
+      { _id: orderId, ...needsRider },
+      { dispatchStatus: DispatchStatus.QUEUED },
+      { session }
+    );
+    if (updated.matchedCount > 0) {
+      const eventType =
+        status === OfferStatus.EXPIRED ? EventType.OFFER_EXPIRED : EventType.RIDER_WENT_OFFLINE;
+      await OutboxEvent.create([{ aggregateId: orderId, eventType, payload: { orderId } }], { session });
+    }
+    return true;
   }
   
   /**

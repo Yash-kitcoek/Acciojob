@@ -11,7 +11,8 @@ export interface IRider extends Document {
   phoneNumber: string;
   isOnline: boolean;
   location: GeoPoint;
-  lastPingAt: Date;
+  lastPingAt: Date; // when the server last saved a ping; decides who is online
+  recordedAt?: Date; // the phone's own time for that ping; only puts pings in order
   totalCapacityUnits: number;
   availableCapacityUnits: number;
   createdAt: Date;
@@ -35,6 +36,7 @@ const riderSchema = new Schema<IRider>(
       },
     },
     lastPingAt: { type: Date, default: Date.now, index: true },
+    recordedAt: { type: Date },
     totalCapacityUnits: { type: Number, required: true, default: 5, min: 1 },
     availableCapacityUnits: { type: Number, required: true, default: 5, min: 0 },
   },

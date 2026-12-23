@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Assignment } from '../../src/modules/dispatch/assignment.model';
 import { Offer } from '../../src/modules/dispatch/offer.model';
 import { offerService } from '../../src/modules/dispatch/offer.service';
 import { Order } from '../../src/modules/orders/order.model';
 import { orderService } from '../../src/modules/orders/order.service';
 import { Rider } from '../../src/modules/riders/rider.model';
+import { NearbyRider, riderService } from '../../src/modules/riders/rider.service';
 import { OfferStatus, OrderStatus } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider } from '../helpers';
 
@@ -94,6 +95,46 @@ describe('Offer races', () => {
       expect((await Order.findById(order.id))!.status).toBe('CANCELLED');
       expect(await free(rider.id)).toBe(5);
     }
+  });
+
+  it('has one winner when going offline races with dispatch and accept', async () => {
+    const winners = new Set<string>();
+    for (let i = 0; i < 25; i++) {
+      await clearDatabase();
+      const rider = await createRider();
+      const order = await createOrder();
+      const act = async () => {
+        const { offer } = await offerService.dispatchOrder(order.id);
+        if (i % 2) await new Promise((r) => setTimeout(r, i / 3));
+        if (offer) await offerService.acceptOffer(offer.id, rider.id);
+      };
+      const off = async () => {
+        await new Promise((r) => setTimeout(r, i));
+        await offerService.takeRiderOffline(rider.id);
+      };
+      await Promise.allSettled([act(), off()]);
+
+      const assigned = await Assignment.countDocuments();
+      winners.add(assigned ? 'accept' : 'offline');
+      expect(await Offer.countDocuments({ status: OfferStatus.PENDING })).toBe(0);
+      expect((await Order.findById(order.id))!.assignedRiderId ?? null).toBe(assigned ? rider.id : null);
+      expect(await free(rider.id)).toBe(assigned ? 4 : 5);
+    }
+    console.log('Offline race winners seen:', [...winners].join(', '));
+  });
+
+  it('gives the slot back when the order is cancelled between the search and the offer', async () => {
+    const rider = await createRider();
+    const order = await createOrder();
+    const search = vi.spyOn(riderService, 'findNearbyEligibleRiders').mockImplementationOnce(async () => {
+      await orderService.updateStatus(order.id, OrderStatus.CANCELLED, { userId: 'a', role: 'admin' });
+      return [{ id: rider.id, distanceMeters: 1 } as NearbyRider];
+    });
+    const { offer, reason } = await offerService.dispatchOrder(order.id);
+    search.mockRestore();
+    expect([offer, reason]).toEqual([undefined, 'Order no longer needs a rider']);
+    expect(await Offer.countDocuments()).toBe(0);
+    expect(await free(rider.id)).toBe(5);
   });
 
   it('does nothing when a job runs again after its offer was saved', async () => {

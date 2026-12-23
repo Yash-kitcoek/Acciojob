@@ -37,7 +37,7 @@ export function createSupportTools(orderId: string) {
       Offer.countDocuments({ orderId, status: OfferStatus.EXPIRED }),
       auditService.getDecisions(orderId),
     ]);
-    const lastSearch = decisions.filter(({ outcome }) => outcome !== 'OFFER_EXPIRED').at(-1);
+    const lastSearch = decisions.filter(({ radiusMeters }) => radiusMeters).at(-1);
     const skipped: Record<string, number> = {};
     for (const { decision, reason } of lastSearch?.candidates ?? []) {
       if (decision === 'SKIPPED') skipped[reason] = (skipped[reason] ?? 0) + 1;

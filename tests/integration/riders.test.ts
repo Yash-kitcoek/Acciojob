@@ -2,10 +2,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { createApp } from '../../src/app';
+import { OutboxEvent } from '../../src/events/outbox.model';
+import { Assignment } from '../../src/modules/dispatch/assignment.model';
 import { Offer } from '../../src/modules/dispatch/offer.model';
 import { offerService } from '../../src/modules/dispatch/offer.service';
 import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
+import { EventType } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider, token } from '../helpers';
 
 const app = createApp();
@@ -88,6 +91,29 @@ describe('Rider offers', () => {
     expect((await Rider.findById(riderId))!.availableCapacityUnits).toBe(5);
   });
 
+  it('passes an offer to the next rider at once when its rider goes offline', async () => {
+    const [first, second] = [await createRider(), await createRider({ location: { type: 'Point', coordinates: [73.86, 18.52] } })];
+    const order = await createOrder();
+    const { offer } = await offerService.dispatchOrder(order.id);
+    expect(offer!.riderId).toBe(first.id);
+
+    const off = await request(app).patch('/api/riders/me/availability').set('Authorization', as(first.id)).send({ isOnline: false });
+    expect(off.body).toMatchObject({ status: 'OFFLINE', availableCapacityUnits: 5 });
+    const late = await post(`/api/riders/${first.id}/offers/${offer!.id}/accept`, as(first.id));
+    expect([late.status, late.body.error.code]).toEqual([409, 'OFFER_NOT_PENDING']);
+    expect(await Assignment.countDocuments()).toBe(0);
+    expect(await OutboxEvent.countDocuments({ aggregateId: order.id, eventType: EventType.RIDER_WENT_OFFLINE })).toBe(1);
+    expect((await offerService.dispatchOrder(order.id)).offer!.riderId).toBe(second.id);
+  });
+
+  it('lets a rider who only stopped pinging accept in time, but offers them nothing new', async () => {
+    const rider = await createRider();
+    const { offer } = await offerService.dispatchOrder((await createOrder()).id);
+    await Rider.updateOne({ _id: rider.id }, { lastPingAt: new Date(Date.now() - 61000) });
+    expect((await post(`/api/riders/${rider.id}/offers/${offer!.id}/accept`, as(rider.id))).status).toBe(200);
+    expect((await offerService.dispatchOrder((await createOrder()).id)).offer).toBeUndefined();
+  });
+
   it("keeps riders out of each other's offers", async () => {
     const { riderId, offerId } = await offered();
     const other = (await createRider()).id;
@@ -113,6 +139,30 @@ describe('Rider location', () => {
     await post(`/api/riders/${rider.id}/location`, as(rider.id), { lat: 18.5204, lng: 73.8567 });
     expect(await status()).toBe('ONLINE');
     expect((await offerService.dispatchOrder(order.id)).offer).toMatchObject({ riderId: rider.id });
+  });
+
+  it('counts 60 seconds from when the server heard the rider, not from the phone clock', async () => {
+    const online = async (id: string) => (await get('/api/riders/me', as(id))).body.status;
+    const ping = (id: string, seconds: number, lat = 18.5) =>
+      post(`/api/riders/${id}/location`, as(id), { lat, lng: 73.8, timestamp: Date.now() + seconds * 1000 });
+    const silentFor = (id: string, ms: number) =>
+      Rider.updateOne({ _id: id }, { lastPingAt: new Date(Date.now() - ms) });
+
+    const fast = (await createRider()).id;
+    expect((await ping(fast, 29)).body.accepted).toBe(true);
+    expect((await Rider.findById(fast))!.lastPingAt.getTime()).toBeLessThanOrEqual(Date.now());
+    await silentFor(fast, 59000);
+    expect(await online(fast)).toBe('ONLINE');
+    await silentFor(fast, 60000);
+    expect(await online(fast)).toBe('OFFLINE');
+
+    const slow = (await createRider()).id;
+    for (const seconds of [-120, -115, -110]) expect((await ping(slow, seconds)).body.accepted).toBe(true);
+    // A clock set back by an hour is ignored at first, then recovers once the rider counts as offline
+    expect((await ping(slow, -3600, 19)).body.accepted).toBe(false);
+    await silentFor(slow, 60000);
+    expect((await ping(slow, -3595, 19)).body.accepted).toBe(true);
+    expect(await online(slow)).toBe('ONLINE');
   });
 
   it('validates pings, allows only the rider, and ignores out-of-order ones', async () => {

@@ -1,6 +1,9 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
-export type DispatchOutcome = 'OFFERED' | 'NO_CANDIDATES' | 'OFFER_EXPIRED';
+export type DispatchOutcome = 'OFFERED' | 'NO_CANDIDATES' | LostOffer;
+
+/** Why an offer ended without an answer. */
+export type LostOffer = 'OFFER_EXPIRED' | 'RIDER_WENT_OFFLINE';
 
 export type CandidateReason =
   | 'NEAREST_ELIGIBLE'
@@ -9,7 +12,7 @@ export type CandidateReason =
   | 'INSUFFICIENT_CAPACITY'
   | 'ALREADY_OFFERED'
   | 'RESERVATION_CONFLICT'
-  | 'OFFER_EXPIRED';
+  | LostOffer;
 
 export interface ICandidate {
   riderId: string;
@@ -32,7 +35,7 @@ export interface IDispatchAttempt extends Document {
 const dispatchAttemptSchema = new Schema<IDispatchAttempt>({
   orderId: { type: String, required: true, index: true },
   attemptNo: { type: Number, required: true },
-  outcome: { type: String, enum: ['OFFERED', 'NO_CANDIDATES', 'OFFER_EXPIRED'], required: true },
+  outcome: { type: String, enum: ['OFFERED', 'NO_CANDIDATES', 'OFFER_EXPIRED', 'RIDER_WENT_OFFLINE'], required: true },
   radiusMeters: { type: Number },
   candidates: [
     { _id: false, riderId: String, distanceMeters: Number, decision: String, reason: String },

@@ -26,22 +26,23 @@ export class RiderService {
     return rider;
   }
   
-  async updateAvailability(riderId: string, isOnline: boolean): Promise<IRider> {
-    const rider = await Rider.findByIdAndUpdate(
-      riderId,
-      { isOnline },
-      { returnDocument: 'after', runValidators: true }
-    );
-    
+  /** Going offline is offerService.takeRiderOffline, because it also passes on open offers. */
+  async goOnline(riderId: string): Promise<IRider> {
+    const rider = await Rider.findByIdAndUpdate(riderId, { isOnline: true }, { returnDocument: 'after' });
     if (!rider) {
       throw new NotFoundError('Rider');
     }
-    
-    logger.info('Rider availability updated', { riderId, isOnline });
+    logger.info('Rider went online', { riderId });
     return rider;
   }
   
-  /** Saves the ping unless a newer one is already stored. Returns whether it was saved. */
+  /**
+   * Saves the ping unless a newer one is already stored. Returns whether it was saved.
+   *
+   * The phone's clock only puts pings in order. Being online depends on when the server heard from
+   * the rider, so a wrong clock can neither keep a silent rider online nor drop an active one.
+   * After 60 seconds of silence any ping counts, so a clock that was set back recovers by itself.
+   */
   async updateLocation(riderId: string, lng: number, lat: number, recordedAt: Date): Promise<boolean> {
     // Reject future timestamps beyond allowed clock skew
     if (recordedAt.getTime() > Date.now() + env.LOCATION_MAX_CLOCK_SKEW_SECONDS * 1000) {
@@ -49,8 +50,15 @@ export class RiderService {
     }
     
     const rider = await Rider.findOneAndUpdate(
-      { _id: riderId, lastPingAt: { $lte: recordedAt } },
-      { location: { type: 'Point', coordinates: [lng, lat] }, lastPingAt: recordedAt }
+      {
+        _id: riderId,
+        $or: [
+          { recordedAt: null },
+          { recordedAt: { $lte: recordedAt } },
+          { lastPingAt: { $lte: onlineCutoff() } },
+        ],
+      },
+      { location: { type: 'Point', coordinates: [lng, lat] }, recordedAt, lastPingAt: new Date() }
     )
       .select('availableCapacityUnits totalCapacityUnits')
       .lean();

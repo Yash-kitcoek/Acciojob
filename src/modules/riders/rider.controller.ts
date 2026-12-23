@@ -15,7 +15,9 @@ export class RiderController {
       const riderId = req.user!.userId;
       const { isOnline } = req.body;
       
-      const rider = await riderService.updateAvailability(riderId, isOnline);
+      const rider = isOnline
+        ? await riderService.goOnline(riderId)
+        : await offerService.takeRiderOffline(riderId);
       
       res.json({
         riderId: rider._id,

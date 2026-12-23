@@ -189,14 +189,14 @@ export const openapi = {
           dispatch_status: dispatchStatus,
           decisions: list(object({
             at: string,
-            outcome: { type: 'string', enum: ['OFFERED', 'NO_CANDIDATES', 'OFFER_EXPIRED'] },
+            outcome: { type: 'string', enum: ['OFFERED', 'NO_CANDIDATES', 'OFFER_EXPIRED', 'RIDER_WENT_OFFLINE'] },
             attempt: integer,
             radius_meters: nullable(integer),
             candidates: list(object({
               rider_id: id,
               distance_meters: nullable(integer),
               decision: { type: 'string', enum: ['OFFERED', 'SKIPPED'] },
-              reason: { type: 'string', enum: ['NEAREST_ELIGIBLE', 'OFFLINE', 'STALE_LOCATION', 'INSUFFICIENT_CAPACITY', 'ALREADY_OFFERED', 'RESERVATION_CONFLICT', 'OFFER_EXPIRED'] },
+              reason: { type: 'string', enum: ['NEAREST_ELIGIBLE', 'OFFLINE', 'STALE_LOCATION', 'INSUFFICIENT_CAPACITY', 'ALREADY_OFFERED', 'RESERVATION_CONFLICT', 'OFFER_EXPIRED', 'RIDER_WENT_OFFLINE'] },
             })),
           })),
         }), [400, 401, 403, 404]),
