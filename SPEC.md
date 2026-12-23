@@ -55,10 +55,11 @@ The brief leaves these open:
 - **Expiry**: the publisher checks `expiresAt` in the database every second, so no timer is lost in
   a restart. The accept route checks the deadline itself.
 - **No rider**: retried with backoff of up to 30 seconds, over 3 km growing to 10 km, for 60
-  minutes. After that the order stays `NO_RIDER_AVAILABLE` until it is cancelled.
+  minutes. After that it is searched for when a rider becomes free and every 10 minutes, and after 24 hours only
+  when its restaurant asks with `POST /api/orders/:id/dispatch`.
 - **Location body**: `{ "lat", "lng", "timestamp" }`; `timestamp` is optional, ISO 8601 or Unix.
   The 60 seconds count from when the position was taken, at the latest from its arrival. A position 60 seconds
-  old is not saved. A rider who never sent one gets no offers.
+  old is not saved, nor a second one for the same moment. A rider who never sent one gets no offers.
 - **Tracking** uses SSE. Every event is the complete current state, so a client that reconnects
   or misses an event is never wrong. Before pickup, the ETA goes through the restaurant.
 - **Support request**: `{ "order_id", "question" }`. Another customer's order and an unknown one

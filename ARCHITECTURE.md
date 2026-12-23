@@ -99,12 +99,23 @@ seconds, has a free slot and has not had this order before. The search starts at
 each retry up to 10 km. The reservation repeats these conditions inside the transaction, because the
 rider may have changed since the search.
 
-**No rider.** The job is delayed with backoff of up to 30 seconds and tried again for 60 minutes. When a
-rider goes online, pings after a silence, or gets a slot back, orders waiting within 10 km search again at
-once (`wake.ts`). That is only a shortcut: if it fails, the delayed job still runs. Ordinary pings do
-not trigger it, and an order has one job, so waking it twice does nothing extra. One wake-up covers the 20
-oldest orders; a rider has far fewer slots than that, and every other order still searches again within 30
-seconds. `oldest_waiting_ms` in the metrics shows the longest wait of an order still searching.
+**No rider.** How an order without a rider is searched for depends on its age:
+
+| Ready for | Searches |
+|---|---|
+| Up to 60 minutes | By itself, with a delay that grows to 30 seconds |
+| Up to 24 hours | When a rider nearby becomes free, and every 10 minutes |
+| Longer | When its restaurant or an admin calls `POST /api/orders/:id/dispatch` |
+
+When a rider goes online, pings after a silence, or gets a slot back, the 20 oldest waiting orders within 10 km
+search again at once (`wake.ts`). A delayed job is moved forward. An order whose search stopped has no job any
+more, so it gets a new one, which searches the full 10 km. If a wake-up is lost, the delayed job or the
+10-minute check in the publisher finds the order. An order has one job and one open offer at most, so waking it
+many times does nothing extra. Ordinary pings do not wake orders.
+
+The 24-hour limit is there because food that has waited a day should not go out without somebody deciding it.
+The metrics show `orders_searching`, `orders_search_stopped` and `oldest_waiting_ms`, the longest wait among
+those searching.
 
 ### Offers
 
@@ -121,7 +132,8 @@ the same document from `PENDING`, so exactly one wins, however close together th
 - **Going offline** ends the rider's open offers in the same transaction and queues those orders for the
   next rider, so nobody waits for the 30 seconds. An accept at the same moment either wins completely
   or is refused with `OFFER_NOT_PENDING`.
-- **A silent rider** is offline after 60 seconds, for open offers too. The accept is refused with
+- **A silent rider** is offline after 60 seconds, for open offers too. The accept checks this and the rider's
+  own switch again, whatever happened before. It is refused with
   `RIDER_OFFLINE`, and the same transaction frees the slot and queues the order for the next rider. An
   earlier version let such a rider accept; the brief's rule has no such exception.
 - **Order and assignment move together.** Pickup, delivery and cancellation each require the assignment of
@@ -162,7 +174,7 @@ The queue delivers at least once, so every step can safely run again.
 
 ## Locations
 
-A ping is one conditional update: overwrite the rider's position if the new timestamp is not older.
+A ping is one conditional update: overwrite the rider's position if the new timestamp is newer.
 Out-of-order pings therefore lose. No history is kept, so data does not grow with pings.
 
 Two times are kept. `recordedAt` is the phone's time and only puts pings in order. `lastPingAt` is the
@@ -175,6 +187,8 @@ recent message and a recent position:
 | Up to 30 seconds in the future | Saved, but counts from its arrival, so a fast clock gains nothing |
 | 40 seconds old | Saved; the rider stays online for 20 more seconds |
 | 60 seconds old or more, or older than the stored one | `accepted: false`, nothing changes |
+| Same time and same position as the stored one | `accepted: true`, nothing changes, so a repeat is safe |
+| Same time, other position | `accepted: false`, because nothing shows which is right |
 | No timestamp | The server's time is used |
 
 A phone whose clock is more than 60 seconds slow therefore counts as offline until the clock is right. The
@@ -290,7 +304,7 @@ data. Percentiles are nearest-rank.
 
 The strongest check is the slot ledger: for every rider, `total - free` slots must equal the slots held by
 open offers and unfinished orders. It reads all three in one snapshot. A leaked slot shows up as a
-mismatch even when every number still looks valid.
+mismatch even when every number still looks valid. Reservations of deleted riders are counted separately.
 
 ## Security
 

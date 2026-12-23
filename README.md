@@ -53,6 +53,7 @@ Beyond the brief:
 | Route | Who |
 |---|---|
 | `GET /api/orders/:id/dispatch`: why each nearby rider was offered the order or skipped | The order's restaurant |
+| `POST /api/orders/:id/dispatch`: search for a rider again | The order's restaurant |
 | `GET /api/riders/:id/offers/stream`: hear about offers at once (SSE) | That rider |
 | `GET /api/ops/metrics`: totals and dispatch times | Admin |
 
@@ -141,7 +142,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **146 of 146 passed** in 30
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **153 of 153 passed** in 33
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
@@ -200,6 +201,9 @@ The current version was run on the live free site with the full load too, on 23 
 With a lighter load of 40 orders in 42 seconds and 20 riders, an earlier build of the same day delivered
 40 of 40 there without errors: p50 2.9 s, p95 4.0 s, no slot mismatches.
 
+A CPU profile shows why. At 119 requests per second the three processes were busy for 22% of one laptop core,
+spread over the database driver, Express and Node.js without one expensive part. The free plan has 10% of a core.
+
 Under overload the rules held, but orders waited. The free plan is too small for this load. The app
 used about 150 MB of memory in the containers.
 
@@ -214,6 +218,7 @@ used about 150 MB of memory in the containers.
 | 23 Dec 2026 | Claude Code | Hardening: required keys, role tests, Redis outage, AI claim checks, audit trail, limits, metrics | Automated tests, a real Redis outage, 300-order simulation | Pending author review |
 | 23 Dec 2026 | Claude Code | Reliability: offline riders, server-clock presence, tracking recovery, AI facts, slot ledger, wake-up, CI | Failing test first for each defect, real Redis outage, 300-order simulation | Pending author review |
 | 23 Dec 2026 | Claude Code | Third audit: old and missing positions, strict 60-second rule on accept, assignment checks, demo cleanup, settings checks, simulator timing | Failing test first for each defect, 300-order simulation | Pending author review |
+| 23 Dec 2026 | Claude Code | Fourth audit: orders stranded after an hour, repeated GPS times, online check on accept, run-only simulator numbers, metrics | Failing test first for each defect, CPU profile, 300-order simulation | Pending author review |
 | 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
 ## Known limitations
