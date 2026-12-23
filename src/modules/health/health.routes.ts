@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { hasTransactions } from '../../config/database';
+import { env } from '../../config/env';
 import { redis } from '../../config/redis';
 import { within } from '../../shared/within';
 
@@ -9,7 +10,7 @@ const CHECK_TIMEOUT_MS = 2000;
 const router = Router();
 
 router.get('/live', (_req: Request, res: Response) => {
-  res.json({ status: 'ok' });
+  res.json({ status: 'ok', commit: env.RENDER_GIT_COMMIT });
 });
 
 /** Indexes are not checked here: a process that could not create them never starts listening. */

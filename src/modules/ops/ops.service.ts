@@ -8,7 +8,7 @@ import { within } from '../../shared/within';
 import { Assignment } from '../dispatch/assignment.model';
 import { DispatchAttempt } from '../dispatch/dispatch-attempt.model';
 import { Offer } from '../dispatch/offer.model';
-import { dispatchQueue, STALLED_COUNT_KEY } from '../dispatch/queue';
+import { dispatchQueue, gaveUpBefore, STALLED_COUNT_KEY } from '../dispatch/queue';
 import { Order } from '../orders/order.model';
 import { onlineCutoff, Rider } from '../riders/rider.model';
 
@@ -21,7 +21,11 @@ const OVERDUE_AFTER_MS = 5000; // expiry runs every second
  * A slot that leaked, or was given back twice, shows up here even while the numbers look valid.
  * All three reads share one snapshot, so changes in progress never look like a mismatch.
  */
-export async function readSlotLedger(): Promise<{ reserved: number; mismatched_riders: number }> {
+export async function readSlotLedger(): Promise<{
+  reserved: number;
+  mismatched_riders: number;
+  reservations_without_rider: number;
+}> {
   const perRider = (status: object): PipelineStage[] => [
     { $match: { status } },
     { $group: { _id: '$riderId', units: { $sum: '$reservedUnits' } } },
@@ -50,6 +54,8 @@ export async function readSlotLedger(): Promise<{ reserved: number; mismatched_r
       mismatched_riders: riders.filter(
         (r) => r.totalCapacityUnits - r.availableCapacityUnits !== (reserved.get(String(r._id)) ?? 0)
       ).length,
+      // Every rider with a reservation was looked up, so what is left belongs to deleted riders
+      reservations_without_rider: reserved.size - riders.filter((r) => reserved.has(String(r._id))).length,
     };
   }, { readConcern: { level: 'snapshot' } });
 }
@@ -76,15 +82,19 @@ async function readMetrics() {
       .select('waitedMs')
       .lean(),
   ]);
-  // After this long an order stops searching and waits to be cancelled
-  const givenUpBefore = new Date(Date.now() - env.DISPATCH_GIVE_UP_MINUTES * 60000);
-  const unassigned = { status: OrderStatus.READY, assignedRiderId: null };
-  const [ridersOnline, ridersFull, waiting, oldestWaiting, backlog, overdue, stalled, outboxFailed, oldestEvent] =
+  const noRider = {
+    status: OrderStatus.READY,
+    assignedRiderId: null,
+    dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE,
+  };
+  const searching = { ...noRider, readyAt: { $gt: gaveUpBefore() } };
+  const [ridersOnline, ridersFull, waiting, stopped, oldestWaiting, backlog, overdue, stalled, outboxFailed, oldestEvent] =
     await Promise.all([
       Rider.countDocuments(online),
       Rider.countDocuments({ ...online, availableCapacityUnits: 0 }),
-      Order.countDocuments({ ...unassigned, dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }),
-      Order.findOne({ ...unassigned, readyAt: { $gt: givenUpBefore } }).sort({ readyAt: 1 }).select('readyAt').lean(),
+      Order.countDocuments(searching),
+      Order.countDocuments({ ...noRider, readyAt: { $lte: gaveUpBefore() } }),
+      Order.findOne(searching).sort({ readyAt: 1 }).select('readyAt').lean(),
       // null when Redis does not answer
       within(1000, dispatchQueue.getJobCountByTypes('waiting', 'active', 'delayed'), null),
       Offer.countDocuments({
@@ -127,7 +137,8 @@ async function readMetrics() {
     now: {
       riders_online: ridersOnline,
       riders_at_capacity: ridersFull,
-      orders_without_rider: waiting,
+      orders_searching: waiting,
+      orders_search_stopped: stopped,
       oldest_waiting_ms: oldestWaiting ? Date.now() - oldestWaiting.readyAt!.getTime() : 0,
       queue_backlog: backlog,
       offers_overdue: overdue,
@@ -138,6 +149,7 @@ async function readMetrics() {
       double_assignments: doubles[0]?.count ?? 0,
       capacity_violations: overCapacity,
       slot_mismatches: ledger.mismatched_riders,
+      reservations_without_rider: ledger.reservations_without_rider,
       outbox_failed: outboxFailed,
       stalled_jobs: stalled, // since Redis last lost its data
     },

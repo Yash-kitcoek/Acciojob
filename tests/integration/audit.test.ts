@@ -5,6 +5,7 @@ import { DispatchAttempt } from '../../src/modules/dispatch/dispatch-attempt.mod
 import { Offer } from '../../src/modules/dispatch/offer.model';
 import { offerService } from '../../src/modules/dispatch/offer.service';
 import { readSlotLedger } from '../../src/modules/ops/ops.service';
+import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { percentile } from '../../src/shared/percentile';
 import { clearDatabase, createOrder, createRider, dispatchAndAccept, token } from '../helpers';
@@ -83,21 +84,26 @@ describe('Operations metrics', () => {
       orderId: 'old', attemptNo: 1, outcome: 'OFFERED', waitedMs: 99999, createdAt: old,
       candidates: [{ riderId: 'r', decision: 'SKIPPED', reason: 'RESERVATION_CONFLICT' }],
     });
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60000);
+    await Order.updateOne({ _id: lonely.id }, { readyAt: minutesAgo(5) });
+    await createOrder({ dispatchStatus: 'NO_RIDER_AVAILABLE', readyAt: minutesAgo(90) });
+    await createOrder({ dispatchStatus: 'OFFER_PENDING', readyAt: minutesAgo(30) }); // a rider is deciding
     await createOrder({ status: 'CANCELLED', dispatchStatus: 'NO_RIDER_AVAILABLE' }); // waits for nobody
 
     const { status, body } = await get('/api/ops/metrics', token('admin', 'a'));
     expect(status).toBe(200);
     expect(body).toMatchObject({
       last_24_hours: {
-        orders: { READY: 2, CANCELLED: 1 },
+        orders: { READY: 4, CANCELLED: 1 },
         offers: { ACCEPTED: 1 },
         reservation_conflicts: 0,
         ready_to_offer_ms: { samples: 1, p50: expect.any(Number), p95: expect.any(Number) },
       },
-      now: { riders_online: 1, riders_at_capacity: 1, orders_without_rider: 1, offers_overdue: 0, slots_reserved: 1 },
+      now: { riders_online: 1, riders_at_capacity: 1, orders_searching: 1, orders_search_stopped: 1, offers_overdue: 0, slots_reserved: 1 },
       all_time: { double_assignments: 0, capacity_violations: 0, slot_mismatches: 0, outbox_failed: 0 },
     });
     expect(body.last_24_hours.ready_to_offer_ms.p95).toBeLessThan(99999);
+    expect(Math.round(body.now.oldest_waiting_ms / 60000)).toBe(5);
   });
 
   it('finds slots that leaked or were given back twice', async () => {
@@ -105,11 +111,13 @@ describe('Operations metrics', () => {
     await createRider({ availableCapacityUnits: 3 }); // two slots missing for no reason
     await createRider();
     await offerService.dispatchOrder((await createOrder()).id);
-    expect(await readSlotLedger()).toEqual({ reserved: 1, mismatched_riders: 1 });
+    expect(await readSlotLedger()).toEqual({ reserved: 1, mismatched_riders: 1, reservations_without_rider: 0 });
     await Rider.updateMany({}, { availableCapacityUnits: 5 }); // the open offer's slot is given away
-    expect(await readSlotLedger()).toEqual({ reserved: 1, mismatched_riders: 1 });
+    expect(await readSlotLedger()).toEqual({ reserved: 1, mismatched_riders: 1, reservations_without_rider: 0 });
     await Rider.updateOne({ _id: (await Offer.findOne())!.riderId }, { availableCapacityUnits: 4 });
     expect((await readSlotLedger()).mismatched_riders).toBe(0);
+    await Rider.deleteMany({}); // the offer now holds a slot of nobody
+    expect(await readSlotLedger()).toEqual({ reserved: 1, mismatched_riders: 0, reservations_without_rider: 1 });
   });
 
   it('uses nearest-rank percentiles', () => {
