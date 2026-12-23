@@ -5,6 +5,7 @@ import { IdempotencyRecord } from './idempotency.model';
 import { OutboxEvent } from '../../events/outbox.model';
 import { Assignment } from '../dispatch/assignment.model';
 import { IOffer } from '../dispatch/offer.model';
+import { wakeOrdersNear } from '../dispatch/wake';
 import { offerService } from '../dispatch/offer.service';
 import { Restaurant } from '../restaurants/restaurant.model';
 import { Rider } from '../riders/rider.model';
@@ -193,6 +194,9 @@ export class OrderService {
     if (riderId) offerService.offersChanged(riderId);
     logger.info('Order status updated', { orderId, status: order.status, actor: actor.userId });
     trackingHub.orderChanged(orderId);
+    // Delivered or cancelled: the rider has a free slot again
+    const freed = riderId ?? (ASSIGNMENT_CHANGES[to] && to !== OrderStatus.PICKED_UP && order.assignedRiderId);
+    if (freed) void wakeOrdersNear(freed);
     return order;
   }
   

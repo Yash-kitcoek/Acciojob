@@ -4,6 +4,9 @@ import { createApp } from '../../src/app';
 import { DispatchAttempt } from '../../src/modules/dispatch/dispatch-attempt.model';
 import { Offer } from '../../src/modules/dispatch/offer.model';
 import { offerService } from '../../src/modules/dispatch/offer.service';
+import { readSlotLedger } from '../../src/modules/ops/ops.service';
+import { Rider } from '../../src/modules/riders/rider.model';
+import { percentile } from '../../src/shared/percentile';
 import { clearDatabase, createOrder, createRider, dispatchAndAccept, token } from '../helpers';
 
 const app = createApp();
@@ -74,16 +77,44 @@ describe('Operations metrics', () => {
     const lonely = await createOrder({ readyAt: new Date() });
     await offerService.dispatchOrder(lonely.id);
 
+    // Three days old, so only the all-time checks may see any of it
+    const old = new Date(Date.now() - 3 * 24 * 3600 * 1000);
+    await DispatchAttempt.create({
+      orderId: 'old', attemptNo: 1, outcome: 'OFFERED', waitedMs: 99999, createdAt: old,
+      candidates: [{ riderId: 'r', decision: 'SKIPPED', reason: 'RESERVATION_CONFLICT' }],
+    });
+    await createOrder({ status: 'CANCELLED', dispatchStatus: 'NO_RIDER_AVAILABLE' }); // waits for nobody
+
     const { status, body } = await get('/api/ops/metrics', token('admin', 'a'));
     expect(status).toBe(200);
     expect(body).toMatchObject({
-      orders: { READY: 2 },
-      offers: { ACCEPTED: 1 },
-      riders: { online: 1, at_capacity: 1 },
-      orders_without_rider: 1,
-      ready_to_offer_ms: { samples: 1, average: expect.any(Number), p95: expect.any(Number) },
-      double_assignments: 0,
-      capacity_violations: 0,
+      last_24_hours: {
+        orders: { READY: 2, CANCELLED: 1 },
+        offers: { ACCEPTED: 1 },
+        reservation_conflicts: 0,
+        ready_to_offer_ms: { samples: 1, p50: expect.any(Number), p95: expect.any(Number) },
+      },
+      now: { riders_online: 1, riders_at_capacity: 1, orders_without_rider: 1, offers_overdue: 0, slots_reserved: 1 },
+      all_time: { double_assignments: 0, capacity_violations: 0, slot_mismatches: 0, outbox_failed: 0 },
     });
+    expect(body.last_24_hours.ready_to_offer_ms.p95).toBeLessThan(99999);
+  });
+
+  it('finds slots that leaked or were given back twice', async () => {
+    await clearDatabase();
+    await createRider({ availableCapacityUnits: 3 }); // two slots missing for no reason
+    await createRider();
+    await offerService.dispatchOrder((await createOrder()).id);
+    expect(await readSlotLedger()).toEqual({ reserved: 1, mismatched_riders: 1 });
+    await Rider.updateMany({}, { availableCapacityUnits: 5 }); // the open offer's slot is given away
+    expect(await readSlotLedger()).toEqual({ reserved: 1, mismatched_riders: 1 });
+    await Rider.updateOne({ _id: (await Offer.findOne())!.riderId }, { availableCapacityUnits: 4 });
+    expect((await readSlotLedger()).mismatched_riders).toBe(0);
+  });
+
+  it('uses nearest-rank percentiles', () => {
+    const oneTo = (n: number) => Array.from({ length: n }, (_, i) => n - i);
+    expect([percentile(oneTo(20), 95), percentile(oneTo(100), 95), percentile([7], 95)]).toEqual([19, 95, 7]);
+    expect([percentile([3, 1, 2], 50), percentile([], 95)]).toEqual([2, null]);
   });
 });

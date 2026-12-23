@@ -2,7 +2,7 @@ import { Worker, Job, DelayedError } from 'bullmq';
 import { redis } from '../../config/redis';
 import { env } from '../../config/env';
 import { offerService } from './offer.service';
-import { DispatchJobData } from './queue';
+import { DispatchJobData, STALLED_COUNT_KEY } from './queue';
 import { logger } from '../../shared/logger';
 
 const MAX_RETRY_DELAY_MS = 30000;
@@ -55,6 +55,12 @@ export class DispatchWorkerService {
         jobId: job.id,
         result: job.returnvalue,
       });
+    });
+    
+    // Its worker died or froze, so the job runs again. dispatchOrder makes that harmless.
+    this.worker.on('stalled', (jobId) => {
+      logger.warn('Dispatch job stalled and will run again', { jobId });
+      redis.incr(STALLED_COUNT_KEY).catch(() => {});
     });
     
     this.worker.on('failed', (job, error) => {

@@ -10,6 +10,9 @@ export interface DispatchJobData {
 /** One job per order at a time: adding it again while it waits or runs does nothing. */
 export const dispatchJobId = (orderId: string) => `dispatch-${orderId}`;
 
+/** Counts jobs that ran again because their worker stopped answering. */
+export const STALLED_COUNT_KEY = 'dispatch:stalled-jobs';
+
 export const dispatchQueue = new Queue<DispatchJobData>('dispatch', {
   connection: redis,
   defaultJobOptions: {

@@ -1,13 +1,17 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { env } from '../../src/config/env';
 import { OutboxPublisher } from '../../src/events/outbox-publisher';
+import { Assignment } from '../../src/modules/dispatch/assignment.model';
 import { DispatchAttempt } from '../../src/modules/dispatch/dispatch-attempt.model';
 import { Offer } from '../../src/modules/dispatch/offer.model';
 import { offerService } from '../../src/modules/dispatch/offer.service';
-import { dispatchQueue } from '../../src/modules/dispatch/queue';
+import { dispatchJobId, dispatchQueue } from '../../src/modules/dispatch/queue';
 import { dispatchWorkerService } from '../../src/modules/dispatch/worker.service';
 import { Order } from '../../src/modules/orders/order.model';
+import { orderService } from '../../src/modules/orders/order.service';
 import { Rider } from '../../src/modules/riders/rider.model';
-import { OfferStatus, OrderStatus } from '../../src/shared/types';
+import { riderService } from '../../src/modules/riders/rider.service';
+import { AssignmentStatus, OfferStatus, OrderStatus } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider, waitFor } from '../helpers';
 
 const at = (lng: number) => ({ type: 'Point', coordinates: [lng, 18.5204] });
@@ -96,6 +100,36 @@ describe('Dispatch', () => {
       async () => Boolean(await Offer.exists({ orderId: order.id, riderId: rider.id })),
       12000
     );
+  });
+
+  it('searches again at once when a rider goes online, pings after silence or delivers', async () => {
+    const backoff = env.DISPATCH_RETRY_BACKOFF_MS;
+    env.DISPATCH_RETRY_BACKOFF_MS = 25000; // so only waking can explain a quick offer
+    dispatchWorkerService.start();
+    const silent = new Date(Date.now() - 90000);
+    const admin = { userId: 'a', role: 'admin' } as const;
+    const busy = { status: OrderStatus.PICKED_UP, assignedRiderId: 'set below' };
+    try {
+      for (const [overrides, becomeFree] of [
+        [{ isOnline: false }, (id: string) => riderService.goOnline(id)],
+        [{ lastPingAt: silent }, (id: string) => riderService.updateLocation(id, 73.8567, 18.5204, new Date())],
+        [{ availableCapacityUnits: 4, totalCapacityUnits: 5 }, async (id: string) => {
+          const carried = await createOrder({ ...busy, assignedRiderId: id });
+          await Assignment.create({ orderId: carried.id, riderId: id, status: AssignmentStatus.PICKED_UP, reservedUnits: 1 });
+          await orderService.updateStatus(carried.id, OrderStatus.DELIVERED, admin);
+        }],
+      ] as const) {
+        await clearDatabase();
+        const rider = await createRider(overrides);
+        const order = await createOrder({ capacityUnits: 5 });
+        await dispatchQueue.add('dispatch-order', { orderId: order.id, eventId: 'e' }, { jobId: dispatchJobId(order.id) });
+        await waitFor(async () => (await dispatchQueue.getJobCountByTypes('delayed')) === 1);
+        await becomeFree(rider.id);
+        await waitFor(async () => Boolean(await Offer.exists({ orderId: order.id, riderId: rider.id })));
+      }
+    } finally {
+      env.DISPATCH_RETRY_BACKOFF_MS = backoff;
+    }
   });
 
   it('queues a waiting order again when Redis lost its job', async () => {

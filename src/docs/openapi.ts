@@ -207,7 +207,7 @@ export const openapi = {
     '/api/ops/metrics': {
       get: {
         tags: ['Operations'],
-        summary: 'Totals and dispatch times for the last 24 hours (admin)',
+        summary: 'Counts and dispatch times for the last 24 hours, the state now, and safety checks over all data (admin)',
         ...responses(200, 'Metrics', { type: 'object' }, [401, 403]),
       },
     },

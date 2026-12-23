@@ -4,7 +4,7 @@ import { redis } from '../../config/redis';
 import { OutboxEvent } from '../../events/outbox.model';
 import { signToken } from '../../middleware/auth';
 import { AppError, NotFoundError } from '../../shared/errors';
-import { OrderStatus } from '../../shared/types';
+import { AssignmentStatus, DispatchStatus, OrderStatus, PaymentStatus } from '../../shared/types';
 import { Assignment } from '../dispatch/assignment.model';
 import { offerService } from '../dispatch/offer.service';
 import { Offer } from '../dispatch/offer.model';
@@ -80,6 +80,27 @@ export class DemoService {
         availableCapacityUnits: rider.available,
       }))
     );
+    
+    // Chitra is full because she carries an order
+    const busy = riders.find(({ availableCapacityUnits: free }) => free === 0)!;
+    const carried = await Order.create({
+      customerId: `${prefix}other-customer`,
+      restaurantId: restaurant.id,
+      total: 24900,
+      restaurantLocation: geo(center),
+      deliveryLocation: geo(offsetBy(center, [0.02, 0.01])),
+      status: OrderStatus.PICKED_UP,
+      dispatchStatus: DispatchStatus.ASSIGNED,
+      paymentStatus: PaymentStatus.PAID,
+      assignedRiderId: busy.id,
+      capacityUnits: busy.totalCapacityUnits,
+    });
+    await Assignment.create({
+      orderId: carried.id,
+      riderId: busy.id,
+      status: AssignmentStatus.PICKED_UP,
+      reservedUnits: busy.totalCapacityUnits,
+    });
     
     return {
       city,

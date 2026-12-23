@@ -1,16 +1,60 @@
+import mongoose, { PipelineStage } from 'mongoose';
 import { env } from '../../config/env';
+import { redis } from '../../config/redis';
+import { OutboxEvent } from '../../events/outbox.model';
+import { percentile } from '../../shared/percentile';
+import { AssignmentStatus, DispatchStatus, OfferStatus, OrderStatus, OutboxEventStatus } from '../../shared/types';
+import { within } from '../../shared/within';
 import { Assignment } from '../dispatch/assignment.model';
 import { DispatchAttempt } from '../dispatch/dispatch-attempt.model';
 import { Offer } from '../dispatch/offer.model';
-import { dispatchQueue } from '../dispatch/queue';
+import { dispatchQueue, STALLED_COUNT_KEY } from '../dispatch/queue';
 import { Order } from '../orders/order.model';
 import { onlineCutoff, Rider } from '../riders/rider.model';
-import { DispatchStatus } from '../../shared/types';
 
 const CACHE_MS = 5000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const OVERDUE_AFTER_MS = 5000; // expiry runs every second
 
-/** Counts and timings for the last 24 hours. Contains no ids, names or positions. */
+/**
+ * Compares every rider's free slots with what their open offers and unfinished orders reserve.
+ * A slot that leaked, or was given back twice, shows up here even while the numbers look valid.
+ * All three reads share one snapshot, so changes in progress never look like a mismatch.
+ */
+export async function readSlotLedger(): Promise<{ reserved: number; mismatched_riders: number }> {
+  const perRider = (status: object): PipelineStage[] => [
+    { $match: { status } },
+    { $group: { _id: '$riderId', units: { $sum: '$reservedUnits' } } },
+  ];
+  return mongoose.connection.transaction(async (session) => {
+    const reserved = new Map<string, number>();
+    const active = { $in: [AssignmentStatus.ASSIGNED, AssignmentStatus.PICKED_UP] };
+    const groups = [
+      ...(await Offer.aggregate<{ _id: string; units: number }>(perRider({ $eq: OfferStatus.PENDING })).session(session)),
+      ...(await Assignment.aggregate<{ _id: string; units: number }>(perRider(active)).session(session)),
+    ];
+    for (const { _id, units } of groups) reserved.set(_id, (reserved.get(_id) ?? 0) + units);
+    
+    // Riders with nothing reserved only matter if a slot is missing
+    const riders = await Rider.find({
+      $or: [
+        { _id: { $in: [...reserved.keys()] } },
+        { $expr: { $ne: ['$availableCapacityUnits', '$totalCapacityUnits'] } },
+      ],
+    })
+      .select('availableCapacityUnits totalCapacityUnits')
+      .session(session)
+      .lean();
+    return {
+      reserved: [...reserved.values()].reduce((a, b) => a + b, 0),
+      mismatched_riders: riders.filter(
+        (r) => r.totalCapacityUnits - r.availableCapacityUnits !== (reserved.get(String(r._id)) ?? 0)
+      ).length,
+    };
+  }, { readConcern: { level: 'snapshot' } });
+}
+
+/** Contains no ids, names or positions. */
 async function readMetrics() {
   const recent = { createdAt: { $gt: new Date(Date.now() - DAY_MS) } };
   const online = { isOnline: true, lastPingAt: { $gt: onlineCutoff() } };
@@ -22,60 +66,82 @@ async function readMetrics() {
     return Object.fromEntries(groups.map(({ _id, count }) => [_id, count]));
   };
   
-  const [orders, offers, ridersOnline, ridersFull, noRider, conflicts, waits, capacity, doubles, backlog] =
+  const [orders, offers, conflicts, waits] = await Promise.all([
+    countBy(Order),
+    countBy(Offer),
+    DispatchAttempt.countDocuments({ ...recent, 'candidates.reason': 'RESERVATION_CONFLICT' }),
+    DispatchAttempt.find({ ...recent, waitedMs: { $exists: true } })
+      .sort({ createdAt: -1 })
+      .limit(1000)
+      .select('waitedMs')
+      .lean(),
+  ]);
+  const [ridersOnline, ridersFull, waiting, backlog, overdue, stalled, outboxFailed, oldestEvent] =
     await Promise.all([
-      countBy(Order),
-      countBy(Offer),
       Rider.countDocuments(online),
       Rider.countDocuments({ ...online, availableCapacityUnits: 0 }),
-      Order.countDocuments({ ...recent, dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }),
-      DispatchAttempt.countDocuments({ 'candidates.reason': 'RESERVATION_CONFLICT' }),
-      DispatchAttempt.find({ waitedMs: { $exists: true } })
-        .sort({ createdAt: -1 })
-        .limit(1000)
-        .select('waitedMs')
-        .lean(),
-      Rider.countDocuments({
-        $or: [
-          { availableCapacityUnits: { $lt: 0 } },
-          { $expr: { $gt: ['$availableCapacityUnits', '$totalCapacityUnits'] } },
-        ],
+      Order.countDocuments({
+        status: OrderStatus.READY,
+        assignedRiderId: null,
+        dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE,
       }),
-      Assignment.aggregate<{ count: number }>([
-        { $group: { _id: '$orderId', count: { $sum: 1 } } },
-        { $match: { count: { $gt: 1 } } },
-        { $count: 'count' },
-      ]),
-      queueBacklog(),
+      // null when Redis does not answer
+      within(1000, dispatchQueue.getJobCountByTypes('waiting', 'active', 'delayed'), null),
+      Offer.countDocuments({
+        status: OfferStatus.PENDING,
+        expiresAt: { $lt: new Date(Date.now() - OVERDUE_AFTER_MS) },
+      }),
+      within(1000, redis.get(STALLED_COUNT_KEY).then(Number), null),
+      OutboxEvent.countDocuments({ status: OutboxEventStatus.FAILED }),
+      OutboxEvent.findOne({ status: OutboxEventStatus.PENDING }).sort({ createdAt: 1 }).lean(),
     ]);
+  const [ledger, overCapacity, doubles] = await Promise.all([
+    readSlotLedger(),
+    Rider.countDocuments({
+      $or: [
+        { availableCapacityUnits: { $lt: 0 } },
+        { $expr: { $gt: ['$availableCapacityUnits', '$totalCapacityUnits'] } },
+      ],
+    }),
+    Assignment.aggregate<{ count: number }>([
+      { $group: { _id: '$orderId', count: { $sum: 1 } } },
+      { $match: { count: { $gt: 1 } } },
+      { $count: 'count' },
+    ]),
+  ]);
   
-  const sorted = waits.map(({ waitedMs }) => waitedMs!).sort((a, b) => a - b);
+  const ms = waits.map(({ waitedMs }) => waitedMs!);
   return {
     generated_at: new Date(),
-    window_hours: 24,
-    orders,
-    offers,
-    riders: { online: ridersOnline, at_capacity: ridersFull },
-    queue_backlog: backlog,
-    orders_without_rider: noRider,
-    ready_to_offer_ms: {
-      samples: sorted.length,
-      average: sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : null,
-      p95: sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : null,
+    last_24_hours: {
+      orders,
+      offers,
+      reservation_conflicts: conflicts,
+      ready_to_offer_ms: {
+        samples: ms.length, // the latest 1000 at most
+        average: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null,
+        p50: percentile(ms, 50),
+        p95: percentile(ms, 95),
+      },
     },
-    reservation_conflicts: conflicts,
-    double_assignments: doubles[0]?.count ?? 0,
-    capacity_violations: capacity,
+    now: {
+      riders_online: ridersOnline,
+      riders_at_capacity: ridersFull,
+      orders_without_rider: waiting,
+      queue_backlog: backlog,
+      offers_overdue: overdue,
+      outbox_oldest_pending_ms: oldestEvent ? Date.now() - oldestEvent.createdAt.getTime() : 0,
+      slots_reserved: ledger.reserved,
+    },
+    all_time: {
+      double_assignments: doubles[0]?.count ?? 0,
+      capacity_violations: overCapacity,
+      slot_mismatches: ledger.mismatched_riders,
+      outbox_failed: outboxFailed,
+      stalled_jobs: stalled, // since Redis last lost its data
+    },
     offer_seconds: env.OFFER_TTL_SECONDS,
   };
-}
-
-/** null when Redis does not answer in time, because its commands wait for a lost connection. */
-async function queueBacklog(): Promise<number | null> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 1000); });
-  const count = dispatchQueue.getJobCountByTypes('waiting', 'active', 'delayed').catch(() => null);
-  return Promise.race([count, timeout]).finally(() => clearTimeout(timer));
 }
 
 let cached: { at: number; metrics: ReturnType<typeof readMetrics> } | null = null;

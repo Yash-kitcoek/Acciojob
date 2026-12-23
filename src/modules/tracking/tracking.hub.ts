@@ -122,8 +122,8 @@ export class TrackingHub {
         if (topic.startsWith('order:')) {
           const tracking = await trackingService.getSnapshot(id);
           if (!only && stream.last && isJitter(stream.last, tracking)) return;
-          // Only what everyone got: a newcomer's snapshot must not hide a change from the others
-          if (!only) stream.last = { snapshot: tracking, at: Date.now() };
+          // The oldest state anyone still has: a later viewer's snapshot must not hide a change from the others
+          if (!only || !stream.last) stream.last = { snapshot: tracking, at: Date.now() };
           snapshot = tracking;
         } else {
           snapshot = await readOffers(id);

@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { onlineCutoff, Rider, IRider } from './rider.model';
 import { Order } from '../orders/order.model';
+import { wakeOrdersNear } from '../dispatch/wake';
 import { trackingHub } from '../tracking/tracking.hub';
 import { OrderStatus } from '../../shared/types';
 import { NotFoundError, ValidationError } from '../../shared/errors';
@@ -33,6 +34,7 @@ export class RiderService {
       throw new NotFoundError('Rider');
     }
     logger.info('Rider went online', { riderId });
+    void wakeOrdersNear(riderId);
     return rider;
   }
   
@@ -60,7 +62,7 @@ export class RiderService {
       },
       { location: { type: 'Point', coordinates: [lng, lat] }, recordedAt, lastPingAt: new Date() }
     )
-      .select('availableCapacityUnits totalCapacityUnits')
+      .select('availableCapacityUnits totalCapacityUnits isOnline lastPingAt')
       .lean();
     
     if (!rider) {
@@ -69,6 +71,9 @@ export class RiderService {
       }
       return false;
     }
+    
+    // This is the rider before the ping, so it shows whether the ping ended a silence
+    if (rider.isOnline && rider.lastPingAt <= onlineCutoff()) void wakeOrdersNear(riderId);
     
     // A rider with every slot free carries nothing, so nobody is watching them
     if (rider.availableCapacityUnits < rider.totalCapacityUnits) {

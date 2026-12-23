@@ -24,25 +24,32 @@ async function refresh() {
     const response = await fetch('/api/demo/metrics');
     if (!response.ok) throw new Error(`status ${response.status}`);
     const m = await response.json();
+    const { last_24_hours: day, now, all_time: ever } = m;
     fill('safety', [
-      ['Orders with two riders', m.double_assignments, m.double_assignments > 0],
-      ['Riders over capacity', m.capacity_violations, m.capacity_violations > 0],
-      ['Reservation conflicts, handled safely', m.reservation_conflicts],
+      ['Orders with two riders', ever.double_assignments, ever.double_assignments > 0],
+      ['Riders over capacity', ever.capacity_violations, ever.capacity_violations > 0],
+      ['Riders whose slots do not add up', ever.slot_mismatches, ever.slot_mismatches > 0],
+      ['Slots reserved now', now.slots_reserved],
+      ['Reservation conflicts, handled safely, 24 h', day.reservation_conflicts],
     ]);
     fill('dispatch', [
-      ['Ready to first offer, average', seconds(m.ready_to_offer_ms.average)],
-      ['Ready to first offer, p95', seconds(m.ready_to_offer_ms.p95)],
-      ['Searches measured', m.ready_to_offer_ms.samples],
-      ['Queue backlog', m.queue_backlog],
-      ['Orders with no rider available', m.orders_without_rider],
+      ['Ready to first offer, median, 24 h', seconds(day.ready_to_offer_ms.p50)],
+      ['Ready to first offer, p95, 24 h', seconds(day.ready_to_offer_ms.p95)],
+      ['Searches measured, 24 h', day.ready_to_offer_ms.samples],
+      ['Orders waiting for a free rider now', now.orders_without_rider],
+      ['Queue backlog now', now.queue_backlog],
+      ['Oldest unsent event now', seconds(now.outbox_oldest_pending_ms)],
+      ['Offers past their deadline now', now.offers_overdue, now.offers_overdue > 0],
+      ['Jobs that had to run again', ever.stalled_jobs],
+      ['Events that failed', ever.outbox_failed, ever.outbox_failed > 0],
     ]);
-    fill('orders', ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED'].map((s) => [s, m.orders[s] ?? 0]));
+    fill('orders', ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED'].map((s) => [s, day.orders[s] ?? 0]));
     fill('offers', [
-      ['Offers open', m.offers.PENDING ?? 0],
-      ['Offers accepted', m.offers.ACCEPTED ?? 0],
-      ['Offers expired', m.offers.EXPIRED ?? 0],
-      ['Riders online', m.riders.online],
-      ['Riders at capacity', m.riders.at_capacity],
+      ['Offers open', day.offers.PENDING ?? 0],
+      ['Offers accepted', day.offers.ACCEPTED ?? 0],
+      ['Offers expired', day.offers.EXPIRED ?? 0],
+      ['Riders online', now.riders_online],
+      ['Riders at capacity', now.riders_at_capacity],
     ]);
     state.textContent = `Updated ${new Date(m.generated_at).toLocaleTimeString('en-GB')}. Refreshes every 10 seconds.`;
   } catch (error) {
