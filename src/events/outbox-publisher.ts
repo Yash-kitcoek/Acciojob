@@ -1,7 +1,6 @@
 import { IOutboxEvent, OutboxEvent } from './outbox.model';
-import { dispatchJobId, dispatchQueue } from '../modules/dispatch/queue';
+import { abandonedBefore, dispatchJobId, dispatchQueue, gaveUpBefore } from '../modules/dispatch/queue';
 import { offerService } from '../modules/dispatch/offer.service';
-import { env } from '../config/env';
 import { Order } from '../modules/orders/order.model';
 import { DispatchStatus, OrderStatus, OutboxEventStatus } from '../shared/types';
 import { logger } from '../shared/logger';
@@ -14,6 +13,7 @@ export class OutboxPublisher {
   private intervalHandle: NodeJS.Timeout | null = null;
   private readonly POLL_INTERVAL_MS = 1000;
   private readonly RECOVERY_INTERVAL_MS = 60000;
+  private readonly STOPPED_INTERVAL_MS = 10 * 60000;
   private lastRecoveryAt = 0;
   private readonly BATCH_SIZE = 50;
   
@@ -74,14 +74,21 @@ export class OutboxPublisher {
   /**
    * Redis can lose jobs that were already marked published. Orders still waiting after a
    * minute are queued again; the stable jobId makes this a no-op if the job still exists.
+   * Orders whose search has stopped get one more search every 10 minutes, in case a wake-up was lost.
    */
   async requeueLostOrders(olderThanMs = this.RECOVERY_INTERVAL_MS): Promise<void> {
     const waiting = await Order.find({
       status: OrderStatus.READY,
       assignedRiderId: null,
       dispatchStatus: { $ne: DispatchStatus.OFFER_PENDING },
-      readyAt: { $gt: new Date(Date.now() - env.DISPATCH_GIVE_UP_MINUTES * 60000) },
-      updatedAt: { $lt: new Date(Date.now() - olderThanMs) },
+      // A search that finds nobody updates the order, so updatedAt is the time of the last one
+      $or: [
+        { readyAt: { $gt: gaveUpBefore() }, updatedAt: { $lt: new Date(Date.now() - olderThanMs) } },
+        {
+          readyAt: { $gt: abandonedBefore(), $lte: gaveUpBefore() },
+          updatedAt: { $lt: new Date(Date.now() - this.STOPPED_INTERVAL_MS) },
+        },
+      ],
     })
       .select('_id')
       .limit(500);

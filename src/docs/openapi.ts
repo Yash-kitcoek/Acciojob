@@ -193,6 +193,7 @@ export const openapi = {
             at: string,
             outcome: { type: 'string', enum: ['OFFERED', 'NO_CANDIDATES', 'OFFER_EXPIRED', 'RIDER_WENT_OFFLINE'] },
             attempt: integer,
+            waited_ms: nullable(integer),
             radius_meters: nullable(integer),
             candidates: list(object({
               rider_id: id,
@@ -202,6 +203,13 @@ export const openapi = {
             })),
           })),
         }), [400, 401, 403, 404]),
+      },
+      post: {
+        tags: ['Operations'],
+        summary: 'Search for a rider again (its restaurant, admin)',
+        description: 'For an order whose own search has stopped. Returns 409 when a rider already has the order or an open offer for it.',
+        parameters: [pathParam('id')],
+        ...responses(202, 'Queued', object({ order_id: id, dispatch_status: dispatchStatus }), [400, 401, 403, 404, 409]),
       },
     },
     '/api/ops/metrics': {

@@ -27,6 +27,7 @@ export const envSchema = z.object({
   DISPATCH_MAX_RADIUS_METERS: positive.default(10000),
   DISPATCH_MAX_CANDIDATES: positive.default(30),
   DISPATCH_GIVE_UP_MINUTES: positive.default(60),
+  DISPATCH_ABANDON_HOURS: positive.default(24),
   OFFER_TTL_SECONDS: positive.default(30),
   DISPATCH_RETRY_ATTEMPTS: positive.default(5),
   DISPATCH_RETRY_BACKOFF_MS: positive.default(1000),
@@ -34,6 +35,7 @@ export const envSchema = z.object({
   ETA_BUFFER_MINUTES: zeroOrMore.default(3),
   ETA_MIN_MINUTES: zeroOrMore.default(5),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  RENDER_GIT_COMMIT: z.string().optional(), // set by Render
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   WORKER_CONCURRENCY: positive.default(5),
   RATE_LIMIT_WINDOW_MS: positive.default(60000),

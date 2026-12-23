@@ -47,6 +47,7 @@ export enum EventType {
   ORDER_READY = 'ORDER_READY',
   OFFER_EXPIRED = 'OFFER_EXPIRED',
   RIDER_WENT_OFFLINE = 'RIDER_WENT_OFFLINE',
+  SEARCH_REQUESTED = 'SEARCH_REQUESTED',
 }
 
 export interface GeoPoint {

@@ -34,6 +34,7 @@ describe('Who may do what', () => {
     ['get', '/api/orders/ORDER', undefined, {}],
     ['get', '/api/orders/ORDER/track', undefined, {}],
     ['get', '/api/orders/ORDER/dispatch', undefined, {}],
+    ['post', '/api/orders/ORDER/dispatch', undefined, {}],
     ['post', '/api/orders/ORDER/status', { status: 'CANCELLED' }, {}],
     ['post', '/api/orders/ORDER/status', { status: 'PICKED_UP' }, {}],
     ['post', '/api/support/ask', { order_id: 'ORDER', question: 'Where?' }, {

@@ -4,7 +4,7 @@ import { orderService } from './order.service';
 import { auditService } from '../dispatch/audit.service';
 import { AuthRequest, canViewOrder } from '../../middleware/auth';
 import { ForbiddenError } from '../../shared/errors';
-import { GeoPoint } from '../../shared/types';
+import { DispatchStatus, GeoPoint } from '../../shared/types';
 
 const latLng = ({ coordinates: [lng, lat] }: GeoPoint) => ({ lat, lng });
 
@@ -72,6 +72,7 @@ export class OrderController {
           at: d.createdAt,
           outcome: d.outcome,
           attempt: d.attemptNo,
+          waited_ms: d.waitedMs ?? null, // from ready to first offer
           radius_meters: d.radiusMeters ?? null,
           candidates: d.candidates.map((c) => ({
             rider_id: c.riderId,
@@ -81,6 +82,15 @@ export class OrderController {
           })),
         })),
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+  
+  async searchAgain(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      await orderService.searchAgain(req.params.id, req.user!);
+      res.status(202).json({ order_id: req.params.id, dispatch_status: DispatchStatus.QUEUED });
     } catch (error) {
       next(error);
     }

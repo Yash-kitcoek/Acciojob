@@ -124,6 +124,16 @@ describe('Rider offers', () => {
     expect((await offerService.dispatchOrder(order.id)).offer!.riderId).toBe(next.id);
   });
 
+  it('refuses a rider who is switched off, even if their offer was somehow left open', async () => {
+    const { riderId, orderId, offerId } = await offered();
+    await Rider.updateOne({ _id: riderId }, { isOnline: false }); // not the way the app does it
+    const answer = await post(`/api/riders/${riderId}/offers/${offerId}/accept`, as(riderId));
+    expect([answer.status, answer.body.error?.code]).toEqual([409, 'RIDER_OFFLINE']);
+    expect(await Assignment.countDocuments()).toBe(0);
+    expect((await Rider.findById(riderId))!.availableCapacityUnits).toBe(5);
+    expect(await OutboxEvent.countDocuments({ aggregateId: orderId, eventType: EventType.RIDER_WENT_OFFLINE })).toBe(1);
+  });
+
   it("keeps riders out of each other's offers", async () => {
     const { riderId, offerId } = await offered();
     const other = (await createRider()).id;
@@ -180,6 +190,19 @@ describe('Rider location', () => {
       expect(await eligible()).toBe(false);
       expect(await ping(id, 60500)).toBe(true);
       expect(await eligible()).toBe(true);
+    });
+
+    it('ignores a second position for the same moment, but confirms a repeated one', async () => {
+      const { id } = await createRider({ lastPingAt: new Date(NOW - 20000) });
+      expect(await ping(id, 5000)).toBe(true);
+      at(10000);
+      expect(await ping(id, 5000, 10)).toBe(false);
+      expect(await ping(id, 5000)).toBe(true);
+      const stored = await Rider.findById(id);
+      expect(stored!.location!.coordinates[1]).toBe(18.5204);
+      expect(stored!.lastPingAt!.getTime()).toBe(NOW); // the repeat did not count as a new sign of life
+      expect(await ping(id, 5001, 11)).toBe(true);
+      expect(await latitude(id)).toBe(11);
     });
 
     it('counts a delayed position from when it was taken, not from when it arrived', async () => {

@@ -46,11 +46,13 @@ export class OfferService {
       return { reason: 'Order already has a live offer' };
     }
     
-    // Double the search radius on every attempt, up to the configured maximum
-    const radius = Math.min(
-      env.DISPATCH_INITIAL_RADIUS_METERS * 2 ** (attemptNo - 1),
-      env.DISPATCH_MAX_RADIUS_METERS
-    );
+    const waitedMs = Date.now() - (order.readyAt ?? order.updatedAt).getTime();
+    const retry = waitedMs < env.DISPATCH_GIVE_UP_MINUTES * 60000;
+    // Double the search radius on every attempt, up to the configured maximum. An order that gets
+    // no further attempt uses the maximum at once.
+    const radius = retry
+      ? Math.min(env.DISPATCH_INITIAL_RADIUS_METERS * 2 ** (attemptNo - 1), env.DISPATCH_MAX_RADIUS_METERS)
+      : env.DISPATCH_MAX_RADIUS_METERS;
     const alreadyOffered = await Offer.distinct('riderId', { orderId });
     const candidates = await riderService.findNearbyEligibleRiders(
       order.restaurantLocation.coordinates,
@@ -58,7 +60,6 @@ export class OfferService {
       radius,
       alreadyOffered
     );
-    const waitedMs = Date.now() - (order.readyAt ?? order.updatedAt).getTime();
     const tried: ICandidate[] = [];
     const record = () =>
       auditService.recordSearch({
@@ -92,7 +93,7 @@ export class OfferService {
       { dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }
     );
     await record();
-    return { reason: 'No eligible rider', retry: waitedMs < env.DISPATCH_GIVE_UP_MINUTES * 60000 };
+    return { reason: 'No eligible rider', retry };
   }
   
   /** Reserves a slot and creates the offer together. Returns null when this rider is not free. */
@@ -148,12 +149,13 @@ export class OfferService {
   /**
    * The only way an order gets a rider. Accept, expiry, cancel and going offline all change the
    * same offer document from PENDING, so exactly one of them wins however close they run.
-   * A rider silent for 60 seconds is offline, so their accept is refused and the order moves on.
+   * A rider who is switched off or silent for 60 seconds is refused, and the order moves on.
    */
   async acceptOffer(offerId: string, riderId: string): Promise<IOffer> {
     const { offer, lost } = await mongoose.connection.transaction(async (session) => {
       const now = new Date();
-      if (!(await Rider.exists({ _id: riderId, lastPingAt: { $gt: onlineCutoff() } }).session(session))) {
+      const online = { _id: riderId, isOnline: true, lastPingAt: { $gt: onlineCutoff() } };
+      if (!(await Rider.exists(online).session(session))) {
         const lost = await Offer.findOne({
           _id: offerId, riderId, status: OfferStatus.PENDING, expiresAt: { $gt: now },
         }).session(session);
@@ -190,7 +192,7 @@ export class OfferService {
     this.offersChanged(riderId);
     if (lost) {
       await auditService.recordLostOffer(lost.orderId, riderId, 'RIDER_WENT_OFFLINE');
-      throw new ConflictError('No location for 60 seconds, so you are offline and lost this offer', 'RIDER_OFFLINE');
+      throw new ConflictError('You are offline, so this offer goes to another rider', 'RIDER_OFFLINE');
     }
     logger.info('Offer accepted', { orderId: offer.orderId, riderId, offerId });
     trackingHub.orderChanged(offer.orderId);

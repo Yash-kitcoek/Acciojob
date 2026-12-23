@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../../src/app';
 import { env } from '../../src/config/env';
 import { OutboxPublisher } from '../../src/events/outbox-publisher';
 import { Assignment } from '../../src/modules/dispatch/assignment.model';
@@ -13,7 +15,7 @@ import { orderService } from '../../src/modules/orders/order.service';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { riderService } from '../../src/modules/riders/rider.service';
 import { AssignmentStatus, DispatchStatus, OfferStatus, OrderStatus } from '../../src/shared/types';
-import { clearDatabase, createOrder, createRider, waitFor } from '../helpers';
+import { clearDatabase, createOrder, createRider, token, waitFor } from '../helpers';
 
 const at = (lng: number) => ({ type: 'Point', coordinates: [lng, 18.5204] });
 const dispatchStatus = async (orderId: string) => (await Order.findById(orderId))!.dispatchStatus;
@@ -122,7 +124,7 @@ describe('Dispatch', () => {
       ] as const) {
         await clearDatabase();
         const rider = await createRider(overrides);
-        const order = await createOrder({ capacityUnits: 5 });
+        const order = await createOrder({ capacityUnits: 5, readyAt: new Date() });
         await dispatchQueue.add('dispatch-order', { orderId: order.id, eventId: 'e' }, { jobId: dispatchJobId(order.id) });
         await waitFor(async () => (await dispatchQueue.getJobCountByTypes('delayed')) === 1);
         await becomeFree(rider.id);
@@ -144,6 +146,60 @@ describe('Dispatch', () => {
     const rider = await createRider({ isOnline: false, totalCapacityUnits: 30, availableCapacityUnits: 30 });
     await riderService.goOnline(rider.id);
     await waitFor(async () => (await Offer.countDocuments({ riderId: rider.id })) === 30, 20000);
+  });
+
+  describe('after the search has stopped', () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3600000);
+    /** An order whose job gave up and is gone. The only rider is 6 km away, beyond the first radius. */
+    async function stranded(hours = 2) {
+      dispatchWorkerService.start();
+      const order = await createOrder({ readyAt: hoursAgo(hours) });
+      await dispatchQueue.add('dispatch-order', { orderId: order.id, eventId: 'e' }, { jobId: dispatchJobId(order.id) });
+      await waitFor(async () => (await dispatchStatus(order.id)) === 'NO_RIDER_AVAILABLE');
+      await waitFor(async () => !(await dispatchQueue.getJob(dispatchJobId(order.id))));
+      const rider = await createRider({ isOnline: false, location: at(73.9135) });
+      return { order, rider };
+    }
+    const offers = (orderId: string) => Offer.countDocuments({ orderId });
+
+    it('offers the order once when a rider becomes free, however many wake-ups arrive', async () => {
+      const { order, rider } = await stranded();
+      await Promise.all(Array.from({ length: 10 }, () => riderService.goOnline(rider.id)));
+      await waitFor(async () => (await offers(order.id)) === 1);
+      await riderService.goOnline(rider.id);
+      await waitFor(async () => (await dispatchQueue.getJobCountByTypes('waiting', 'active', 'delayed')) === 0);
+      expect(await offers(order.id)).toBe(1);
+      expect((await Rider.findById(rider.id))!.availableCapacityUnits).toBe(4);
+    });
+
+    it('finds the rider in the recovery check when the wake-up was lost', async () => {
+      const { order, rider } = await stranded();
+      await Rider.updateOne({ _id: rider.id }, { isOnline: true });
+      await publisher.requeueLostOrders();
+      expect(await dispatchQueue.getJob(dispatchJobId(order.id))).toBeUndefined(); // searched a moment ago
+      await Order.updateOne({ _id: order.id }, { updatedAt: hoursAgo(1) }, { timestamps: false });
+      await publisher.requeueLostOrders();
+      await waitFor(async () => (await offers(order.id)) === 1);
+    });
+
+    it('leaves an order older than a day to its restaurant, who can search again', async () => {
+      const { order, rider } = await stranded(25);
+      await riderService.goOnline(rider.id);
+      await publisher.requeueLostOrders(-1000);
+      expect(await dispatchQueue.getJob(dispatchJobId(order.id))).toBeUndefined();
+
+      const retry = (bearer: string) =>
+        request(createApp()).post(`/api/orders/${order.id}/dispatch`).set('Authorization', `Bearer ${bearer}`);
+      expect((await retry(token('restaurant', 'other'))).status).toBe(403);
+      const owner = token('restaurant', 'restaurant-1');
+      const taps = await Promise.all([retry(owner), retry(owner)]);
+      expect(taps.map((r) => r.status)).toEqual([202, 202]);
+      await publisher.start();
+      await waitFor(async () => (await offers(order.id)) === 1);
+      await publisher.stop();
+      expect((await retry(owner)).status).toBe(409); // a rider has the offer now
+      expect(await offers(order.id)).toBe(1);
+    });
   });
 
   it('queues a waiting order again when Redis lost its job', async () => {

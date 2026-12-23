@@ -43,6 +43,13 @@ router.get(
   (req, res, next) => orderController.getDispatch(req, res, next)
 );
 
+router.post(
+  '/:id/dispatch',
+  requireRole('restaurant', 'admin'),
+  validate(orderIdSchema),
+  (req, res, next) => orderController.searchAgain(req, res, next)
+);
+
 // Who may make which change is decided in order.service.ts
 router.post(
   '/:id/status',

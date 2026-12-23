@@ -201,6 +201,32 @@ export class OrderService {
     return order;
   }
   
+  /** Searches for a rider again on request, for an order whose own search has stopped. */
+  async searchAgain(orderId: string, actor: JWTPayload): Promise<void> {
+    if (!isOwner(actor, await this.getOrder(orderId))) {
+      throw new ForbiddenError('You cannot change this order');
+    }
+    await mongoose.connection.transaction(async (session) => {
+      const { matchedCount } = await Order.updateOne(
+        {
+          _id: orderId,
+          status: OrderStatus.READY,
+          assignedRiderId: null,
+          dispatchStatus: { $ne: DispatchStatus.OFFER_PENDING },
+        },
+        { dispatchStatus: DispatchStatus.QUEUED },
+        { session }
+      );
+      if (matchedCount === 0) {
+        throw new ConflictError('Order is not waiting for a rider', 'NOT_WAITING_FOR_RIDER');
+      }
+      await OutboxEvent.create(
+        [{ aggregateId: orderId, eventType: EventType.SEARCH_REQUESTED, payload: { orderId } }],
+        { session }
+      );
+    });
+  }
+  
   /** Moves the assignment along with its order. If the two disagree, neither changes. */
   private async updateAssignment(order: IOrder, session: ClientSession) {
     const change = ASSIGNMENT_CHANGES[order.status];
