@@ -1,12 +1,18 @@
 import { createServer } from 'http';
 import { AddressInfo } from 'net';
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
+import { EventEmitter } from 'events';
+import type { Response } from 'express';
+import type { Redis } from 'ioredis';
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { createApp } from '../../src/app';
+import { env } from '../../src/config/env';
+import { redis } from '../../src/config/redis';
 import { offerService } from '../../src/modules/dispatch/offer.service';
 import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
-import { trackingHub } from '../../src/modules/tracking/tracking.hub';
+import { TrackingHub, trackingHub } from '../../src/modules/tracking/tracking.hub';
 import { TrackingSnapshot, trackingService } from '../../src/modules/tracking/tracking.service';
 import { clearDatabase, createOrder, createRider, dispatchAndAccept, token, waitFor } from '../helpers';
 
@@ -15,10 +21,10 @@ const server = createServer(app);
 const open: AbortController[] = [];
 
 /** Opens a tracking stream and collects what it sends. */
-async function track(id: string, bearer = token('customer', 'customer-1'), path = 'orders/:id/track') {
+async function track(id: string, bearer = token('customer', 'customer-1'), path = 'orders/:id/track', from = server) {
   const controller = new AbortController();
   open.push(controller);
-  const { port } = server.address() as AddressInfo;
+  const { port } = from.address() as AddressInfo;
   const response = await fetch(`http://localhost:${port}/api/${path.replace(':id', id)}`, {
     headers: { Authorization: `Bearer ${bearer}` },
     signal: controller.signal,
@@ -34,6 +40,9 @@ async function track(id: string, bearer = token('customer', 'customer-1'), path 
   })().catch(() => {});
   return stream;
 }
+
+/** The hub's own Redis connection, to cut it. */
+const subscriber = () => (trackingHub as unknown as { subscriber: Redis }).subscriber;
 
 const last = (events: TrackingSnapshot[]) => events[events.length - 1];
 
@@ -132,6 +141,66 @@ describe('GET /api/orders/:id/track', () => {
 
     const other = await track(rider.id, token('rider', 'someone-else'), 'riders/:id/offers/stream');
     expect(other.response.status).toBe(403);
+  });
+
+  it('sends the current state after losing Redis, though the change was never announced to it', async () => {
+    await createRider();
+    const order = await createOrder();
+    await dispatchAndAccept(order.id);
+    const { events } = await track(order.id);
+    await waitFor(async () => events.length > 0);
+    subscriber().disconnect(true); // reconnects by itself
+    await Order.updateOne({ _id: order.id }, { status: 'PICKED_UP' });
+    trackingHub.orderChanged(order.id);
+    await waitFor(async () => last(events).status === 'PICKED_UP');
+  });
+
+  it('opens with the current state while Redis is down, and catches up when it returns', async () => {
+    const order = await createOrder();
+    const hub = new TrackingHub();
+    const connection = redis.duplicate({ lazyConnect: true });
+    vi.spyOn(redis, 'duplicate').mockReturnValueOnce(connection);
+    const handler = createServer((_req, res) => void hub.addClient(`order:${order.id}`, res as Response));
+    await new Promise<void>((resolve) => handler.listen(0, resolve));
+    const { events } = await track(order.id, undefined, undefined, handler);
+    await waitFor(async () => events.length === 1);
+    await Order.updateOne({ _id: order.id }, { status: 'CANCELLED' });
+    await connection.connect();
+    await waitFor(async () => last(events).status === 'CANCELLED');
+    await hub.close();
+    handler.close();
+  });
+
+  it('does not let a new viewer hide a change from the others', async () => {
+    await createRider();
+    const order = await createOrder();
+    await dispatchAndAccept(order.id);
+    const first = await track(order.id);
+    await waitFor(async () => first.events.length > 0);
+    await Order.updateOne({ _id: order.id }, { status: 'PICKED_UP' });
+    const second = await track(order.id); // sees the change before it is announced
+    await waitFor(async () => second.events.length > 0);
+    trackingHub.orderChanged(order.id);
+    await waitFor(async () => last(first.events).status === 'PICKED_UP');
+  });
+
+  it('drops a client that stops reading, and ends a stream when its token expires', async () => {
+    const order = await createOrder();
+    const slow = Object.assign(new EventEmitter(), {
+      writableLength: 0, destroyed: false, writeHead: () => {},
+      write(text: string) { this.writableLength += text.length + 40000; }, // nothing is ever read
+      destroy() { this.destroyed = true; slow.emit('close'); },
+      end() { this.destroy(); },
+    });
+    await trackingHub.addClient(`order:${order.id}`, slow as unknown as Response);
+    await waitFor(async () => slow.destroyed);
+    expect(trackingHub.clientCount(`order:${order.id}`)).toBe(0);
+
+    const { userId, role } = { userId: 'customer-1', role: 'customer' };
+    const brief = jwt.sign({ userId, role }, env.JWT_SECRET, { issuer: env.JWT_ISSUER, audience: env.JWT_AUDIENCE, expiresIn: 2 });
+    await track(order.id, brief);
+    await waitFor(async () => trackingHub.clientCount(`order:${order.id}`) === 1);
+    await waitFor(async () => trackingHub.clientCount(`order:${order.id}`) === 0);
   });
 
   it('keeps quiet connections open with heartbeats', async () => {

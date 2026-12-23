@@ -55,7 +55,7 @@ export class RiderController {
   
   async streamOffers(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      await trackingHub.addClient(`rider:${req.params.id}`, res);
+      await trackingHub.addClient(`rider:${req.params.id}`, res, req.user!.exp);
     } catch (error) {
       next(error);
     }
