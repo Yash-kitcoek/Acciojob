@@ -1,0 +1,43 @@
+{
+  "target": "http://localhost:4998",
+  "at": "2026-12-23T08:02:29.533Z",
+  "simulator": {
+    "node": "v24.18.0",
+    "cpu": "AMD Ryzen 7 7435HS",
+    "cores": 16,
+    "seed": 1
+  },
+  "orders": 300,
+  "ordersCreated": 300,
+  "ordersPaid": 300,
+  "ordersReady": 300,
+  "ordersAccepted": 300,
+  "riders": 100,
+  "ordersPlacedInSeconds": 122,
+  "totalSeconds": 169,
+  "delivered": 300,
+  "notDelivered": 0,
+  "offers": 308,
+  "offersLeftToExpire": 8,
+  "doubleAssignments": 0,
+  "capacityViolations": 0,
+  "ordersNotMatchingServer": 0,
+  "slotsNotReleased": 0,
+  "serverChecks": {
+    "double_assignments": 0,
+    "capacity_violations": 0,
+    "slot_mismatches": 0,
+    "outbox_failed": 0,
+    "stalled_jobs": 0
+  },
+  "requests": 21311,
+  "requestsPerSecond": 126,
+  "errorRatePercent": 0,
+  "readyToAcceptedMs": {
+    "average": 1992,
+    "p50": 1164,
+    "p95": 2035,
+    "max": 32111
+  },
+  "unexpectedResponses": {}
+}

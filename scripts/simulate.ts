@@ -4,9 +4,12 @@
  *
  *   BASE_URL=http://localhost:4000 PAYMENT_WEBHOOK_SECRET=... npm run simulate -- [orders] [riders] [seconds]
  *
- * The defaults are the brief's scenario: 300 orders and 100 riders in 2 minutes.
+ * The defaults are the brief's scenario: 300 orders and 100 riders in 2 minutes. Set SEED to get
+ * the same movements and choices again; the timing of requests still varies.
  */
 import { createHmac, randomUUID } from 'crypto';
+import os from 'os';
+import { percentile } from '../src/shared/percentile';
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:4000';
 const SECRET = process.env.PAYMENT_WEBHOOK_SECRET;
@@ -22,6 +25,7 @@ interface Json {
   status: string;
   rider_id: string;
   availableCapacityUnits: number;
+  all_time: Record<string, number>;
   offers: { offer_id: string; order_id: string }[];
   riders: Actor[];
   restaurants: Actor[];
@@ -29,7 +33,17 @@ interface Json {
 }
 type Actor = { id: string; token: string };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const any = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
+
+/** Repeatable random numbers from 0 to 1 (mulberry32). */
+let state = Number(process.env.SEED ?? 1);
+const SEED = state;
+function random(): number {
+  state = (state + 0x6d2b79f5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const any = <T>(list: T[]) => list[Math.floor(random() * list.length)];
 
 let requests = 0;
 let offersSeen = 0;
@@ -69,6 +83,8 @@ const readyAt = new Map<string, number>();
 const acceptedBy = new Map<string, string[]>();
 const waits: number[] = [];
 const deliveredIds = new Set<string>();
+const deliveries: Promise<void>[] = [];
+let paid = 0;
 let ignored = 0;
 let overCapacity = 0;
 let running = true;
@@ -93,7 +109,8 @@ async function placeOrder(customer: Actor, restaurant: Actor): Promise<string | 
   });
   const t = Math.floor(Date.now() / 1000);
   const v1 = createHmac('sha256', SECRET!).update(`${t}.${payment}`).digest('hex');
-  await call('POST', '/api/payments/webhook', undefined, payment, { 'X-Signature': `t=${t},v1=${v1}` });
+  const settled = await call('POST', '/api/payments/webhook', undefined, payment, { 'X-Signature': `t=${t},v1=${v1}` });
+  if (settled.status === 200) paid++;
   const ready = await call('POST', `/api/orders/${order.id}/status`, restaurant.token, { status: 'READY' });
   if (ready.status === 200) readyAt.set(order.id, Date.now());
   return order.id;
@@ -105,26 +122,28 @@ async function rideLoop(rider: Actor) {
   let carrying = 0;
   
   const deliver = async (orderId: string) => {
-    await sleep(3000 + Math.random() * 3000);
+    await sleep(3000 + random() * 3000);
     await call('POST', `/api/orders/${orderId}/status`, rider.token, { status: 'PICKED_UP' });
-    await sleep(3000 + Math.random() * 3000);
-    carrying--; // before the request, so the count never overstates what the server allowed
+    await sleep(3000 + random() * 3000);
+    // Before the request: the server frees the slot, and may fill it again, before its answer
+    // arrives. The check that counts is slot_mismatches, which the server reads from its own data.
+    carrying--;
     const done = await call('POST', `/api/orders/${orderId}/status`, rider.token, { status: 'DELIVERED' });
     if (done.status === 200) deliveredIds.add(orderId);
   };
   
-  await sleep(Math.random() * 1000);
+  await sleep(random() * 1000);
   for (let tick = 0; running; tick++) {
     if (tick % 5 === 0) {
-      position.lat += (Math.random() - 0.5) * 0.002;
-      position.lng += (Math.random() - 0.5) * 0.002;
+      position.lat += (random() - 0.5) * 0.002;
+      position.lng += (random() - 0.5) * 0.002;
       await call('POST', `/api/riders/${rider.id}/location`, rider.token, position);
     }
     const { body } = await call('GET', `/api/riders/${rider.id}/offers`, rider.token);
     for (const { offer_id: offerId, order_id: orderId } of body.offers ?? []) {
       if (ignoredOffers.has(offerId)) continue;
       offersSeen++;
-      if (Math.random() < IGNORE_RATE) {
+      if (random() < IGNORE_RATE) {
         ignoredOffers.add(offerId);
         ignored++;
         continue;
@@ -138,7 +157,7 @@ async function rideLoop(rider: Actor) {
         const since = readyAt.get(orderId); // missing for orders left over from another run
         if (since) waits.push(Date.now() - since);
         if (++carrying > CAPACITY) overCapacity++;
-        deliver(orderId);
+        deliveries.push(deliver(orderId));
       }
     }
     await sleep(1000);
@@ -180,6 +199,10 @@ async function main() {
   const delivered = ownDelivered();
   running = false;
   await Promise.all(riding);
+  await Promise.all(deliveries);
+  // Public on the demo site; elsewhere the result says null. Metrics are cached for 5 seconds.
+  await sleep(5500);
+  const metrics = await fetch(`${BASE_URL}/api/demo/metrics`).then((r) => (r.ok ? r.json() : null), () => null);
   
   // Compare with what the server saved
   let mismatched = 0;
@@ -193,30 +216,36 @@ async function main() {
     (actors.riders as Actor[]).map(async (r) => (await call('GET', '/api/riders/me', r.token)).body.availableCapacityUnits)
   );
   
-  waits.sort((a, b) => a - b);
-  const percentile = (p: number) => waits[Math.min(waits.length - 1, Math.floor(waits.length * p))];
   const failed = Object.values(failures).reduce((a, b) => a + b, 0);
   const result = {
     target: BASE_URL,
-    node: process.version,
+    at: new Date().toISOString(),
+    simulator: { node: process.version, cpu: os.cpus()[0].model.trim(), cores: os.cpus().length, seed: SEED },
     orders: ORDERS,
     ordersCreated: customers.size,
+    ordersPaid: paid,
+    ordersReady: readyAt.size,
+    ordersAccepted: acceptedBy.size,
     riders: RIDERS,
     ordersPlacedInSeconds: Math.round(placedIn),
     totalSeconds: Math.round((Date.now() - startedAt) / 1000),
     delivered,
-    pending: ORDERS - delivered,
+    notDelivered: ORDERS - delivered,
     offers: offersSeen,
     offersLeftToExpire: ignored,
     doubleAssignments: [...acceptedBy.values()].filter((riders) => riders.length > 1).length,
     capacityViolations: overCapacity,
     ordersNotMatchingServer: mismatched,
     slotsNotReleased: slots.filter((free) => free !== CAPACITY).length,
+    serverChecks: metrics && (metrics as Json).all_time,
     requests,
+    requestsPerSecond: Math.round((1000 * requests) / (Date.now() - startedAt)),
     errorRatePercent: Number(((100 * failed) / requests).toFixed(2)),
     readyToAcceptedMs: {
       average: Math.round(waits.reduce((a, b) => a + b, 0) / waits.length),
-      p50: percentile(0.5), p95: percentile(0.95), max: waits[waits.length - 1],
+      p50: percentile(waits, 50),
+      p95: percentile(waits, 95),
+      max: Math.max(...waits),
     },
     unexpectedResponses: failures,
   };
