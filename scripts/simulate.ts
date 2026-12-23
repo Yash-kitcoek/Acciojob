@@ -8,9 +8,11 @@
  * the same movements and choices again; the timing of requests still varies. Orders start evenly over
  * the first 94% of the time, so the last ones can still be paid and made ready inside it. Orders left
  * undelivered are reported, then cancelled, so a run on a shared server leaves nothing waiting.
+ * OUT=file.json also saves the result.
  */
 import { execFileSync } from 'child_process';
 import { createHmac, randomUUID } from 'crypto';
+import { writeFileSync } from 'fs';
 import os from 'os';
 import { percentile } from '../src/shared/percentile';
 
@@ -30,7 +32,8 @@ interface Json {
   availableCapacityUnits: number;
   all_time: Record<string, number>;
   now: Record<string, number>;
-  last_24_hours: { ready_to_offer_ms: object };
+  commit: string;
+  decisions: { waited_ms: number | null }[];
   offers: { offer_id: string; order_id: string }[];
   riders: Actor[];
   restaurants: Actor[];
@@ -60,7 +63,8 @@ async function call(
   path: string,
   token?: string,
   body?: object | string,
-  headers = {}
+  headers = {},
+  expected: number[] = [] // refusals that are part of the plan; anything else counts as a failure
 ): Promise<{ status: number; body: Partial<Json> }> {
   requests++;
   try {
@@ -76,7 +80,7 @@ async function call(
     });
     const json = (await response.json()) as Json;
     const route = path.replace(/[0-9a-f]{24}/g, ':id');
-    if (!response.ok && response.status !== 409) fail(`${response.status} ${method} ${route}`);
+    if (!response.ok && !expected.includes(response.status)) fail(`${response.status} ${method} ${route}`);
     return { status: response.status, body: json };
   } catch (error) {
     fail(`network ${(error as Error).message}`);
@@ -88,7 +92,7 @@ const createdAt = new Map<string, number>();
 const paidAt = new Map<string, number>();
 const readyAt = new Map<string, number>();
 const acceptedBy = new Map<string, string[]>();
-const waits: number[] = [];
+const acceptedAt = new Map<string, number>();
 const deliveredIds = new Set<string>();
 const deliveries: Promise<void>[] = [];
 let ignored = 0;
@@ -157,12 +161,12 @@ async function rideLoop(rider: Actor) {
       }
       // Two taps on the button: only one may count
       const path = `/api/riders/${rider.id}/offers/${offerId}/accept`;
-      const taps = await Promise.all([call('POST', path, rider.token), call('POST', path, rider.token)]);
+      const tap = () => call('POST', path, rider.token, undefined, {}, [409]);
+      const taps = await Promise.all([tap(), tap()]);
       for (const { status } of taps) {
         if (status !== 200) continue;
         acceptedBy.set(orderId, [...(acceptedBy.get(orderId) ?? []), rider.id]);
-        const since = readyAt.get(orderId); // missing for orders left over from another run
-        if (since) waits.push(Date.now() - since);
+        acceptedAt.set(orderId, Date.now());
         if (++carrying > CAPACITY) overCapacity++;
         deliveries.push(deliver(orderId));
       }
@@ -181,6 +185,7 @@ async function main() {
     near: NEAR,
     rider_capacity: CAPACITY,
   });
+  const { body: server } = await call('GET', '/health/live');
   const startedAt = Date.now();
   const riding = (actors.riders as Actor[]).map(rideLoop);
   
@@ -208,10 +213,12 @@ async function main() {
   const deadline = Date.now() + 90000;
   const ownDelivered = () => [...customers.keys()].filter((id) => deliveredIds.has(id)).length;
   while (ownDelivered() < ORDERS && Date.now() < deadline) await sleep(250);
-  const delivered = ownDelivered();
   running = false;
   await Promise.all(riding);
   await Promise.all(deliveries);
+  // Only now is every request finished, so nothing below can still change
+  const totalSeconds = Math.round((Date.now() - startedAt) / 1000);
+  const delivered = ownDelivered();
   // Orders nobody delivered: record where they stopped, then cancel those that still can be
   const undelivered: Record<string, number> = {};
   for (const [id, restaurant] of restaurants) {
@@ -234,6 +241,15 @@ async function main() {
       if (body.status !== 'DELIVERED' || body.rider_id !== acceptedBy.get(id)?.[0]) mismatched++;
     })
   );
+  // The server's own time from ready to first offer, for the orders of this run only
+  const offerWaits: number[] = [];
+  await Promise.all(
+    [...restaurants].map(async ([id, restaurant]) => {
+      const { body } = await call('GET', `/api/orders/${id}/dispatch`, restaurant.token);
+      const first = body.decisions?.find((d) => d.waited_ms !== null);
+      if (first) offerWaits.push(first.waited_ms!);
+    })
+  );
   const slots = await Promise.all(
     (actors.riders as Actor[]).map(async (r) => (await call('GET', '/api/riders/me', r.token)).body.availableCapacityUnits)
   );
@@ -244,21 +260,36 @@ async function main() {
     inWindow: [...times.values()].filter((t) => t - startedAt <= SECONDS * 1000).length,
     lastAtSeconds: times.size ? Number(((Math.max(...times.values()) - startedAt) / 1000).toFixed(1)) : null,
   });
+  const times = (ms: number[]) => ({
+    samples: ms.length,
+    average: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null,
+    p50: percentile(ms, 50),
+    p95: percentile(ms, 95),
+    max: percentile(ms, 100),
+  });
+  const own = [...customers.keys()];
+  // An accept can be answered before the restaurant hears that the order is ready
+  const acceptWaits = own
+    .filter((id) => readyAt.has(id) && acceptedAt.has(id))
+    .map((id) => Math.max(0, acceptedAt.get(id)! - readyAt.get(id)!));
+  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const failed = Object.values(failures).reduce((a, b) => a + b, 0);
   const result = {
     target: BASE_URL,
     at: new Date().toISOString(),
     simulator: { node: process.version, cpu: os.cpus()[0].model.trim(), cores: os.cpus().length, memoryGb: Math.round(os.totalmem() / 2 ** 30), seed: SEED },
-    commit: execFileSync('git', ['describe', '--always', '--dirty'], { encoding: 'utf8' }).trim(), // of this script
+    commit: { simulator: git('rev-parse', '--short', 'HEAD'), dirty: git('status', '--porcelain') !== '', server: server.commit ?? null },
     orders: ORDERS,
     windowSeconds: SECONDS,
     created: step(createdAt),
     paid: step(paidAt),
     ready: step(readyAt),
-    ordersAccepted: acceptedBy.size,
+    ordersAcceptedByRider: own.filter((id) => acceptedBy.has(id)).length,
+    ordersOfOthersAccepted: [...acceptedBy.keys()].filter((id) => !customers.has(id)).length, // left over from other runs
     riders: RIDERS,
-    totalSeconds: Math.round((Date.now() - startedAt) / 1000),
+    totalSeconds, // until the last delivery, not the arrival window
     delivered,
+    deliveredButAnswerLost: undelivered.DELIVERED ?? 0,
     notDelivered: ORDERS - delivered,
     undeliveredByStatus: undelivered, // cancelled afterwards where the status allows it
     offers: offersSeen,
@@ -267,24 +298,22 @@ async function main() {
     capacityViolations: overCapacity,
     ordersNotMatchingServer: mismatched,
     slotsNotReleased: slots.filter((free) => free !== CAPACITY).length,
-    serverChecks: metrics && (metrics as Json).all_time,
-    serverNow: metrics && (metrics as Json).now, // after the run
-    serverReadyToOfferMs: metrics && (metrics as Json).last_24_hours.ready_to_offer_ms, // 24 hours, all users
+    // About the whole server, including everyone else's orders
+    wholeServer: metrics && { allTime: (metrics as Json).all_time, afterRun: (metrics as Json).now },
     requests,
     requestsPerSecond: Math.round((1000 * requests) / (Date.now() - startedAt)),
     errorRatePercent: Number(((100 * failed) / requests).toFixed(2)),
-    readyToAcceptedMs: {
-      average: waits.length ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : null,
-      p50: percentile(waits, 50),
-      p95: percentile(waits, 95),
-      max: percentile(waits, 100),
-    },
+    readyToFirstOfferMs: times(offerWaits), // measured by the server
+    readyToAcceptedMs: times(acceptWaits), // measured here; riders ask once a second
     unexpectedResponses: failures,
   };
-  console.log(JSON.stringify(result, null, 2));
+  const json = JSON.stringify(result, null, 2);
+  console.log(json);
+  if (process.env.OUT) writeFileSync(process.env.OUT, `${json}\n`);
   
+  const inWindow = [result.created, result.paid, result.ready].map((s) => s.inWindow);
   const bad = result.doubleAssignments + overCapacity + mismatched + result.slotsNotReleased;
-  process.exit(bad || delivered !== ORDERS || result.ready.inWindow !== ORDERS || Object.keys(failures).length ? 1 : 0);
+  process.exit(bad || delivered !== ORDERS || inWindow.some((count) => count !== ORDERS) || Object.keys(failures).length ? 1 : 0);
 }
 
 main().catch((error) => {
