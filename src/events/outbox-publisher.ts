@@ -1,4 +1,4 @@
-import { OutboxEvent } from './outbox.model';
+import { IOutboxEvent, OutboxEvent } from './outbox.model';
 import { dispatchJobId, dispatchQueue } from '../modules/dispatch/queue';
 import { offerService } from '../modules/dispatch/offer.service';
 import { env } from '../config/env';
@@ -10,6 +10,7 @@ import { disconnectRedis } from '../config/redis';
 
 export class OutboxPublisher {
   private running = false;
+  private busy = new Set<string>();
   private intervalHandle: NodeJS.Timeout | null = null;
   private readonly POLL_INTERVAL_MS = 1000;
   private readonly RECOVERY_INTERVAL_MS = 60000;
@@ -23,17 +24,9 @@ export class OutboxPublisher {
     }
     
     this.running = true;
+    this.tick();
+    this.intervalHandle = setInterval(() => this.tick(), this.POLL_INTERVAL_MS);
     logger.info('✅ Outbox publisher started');
-    
-    // Immediate first run
-    await this.poll();
-    
-    // Then poll periodically
-    this.intervalHandle = setInterval(() => {
-      this.poll().catch((error) => {
-        logger.error('Outbox poll error:', error);
-      });
-    }, this.POLL_INTERVAL_MS);
   }
   
   async stop(): Promise<void> {
@@ -45,34 +38,36 @@ export class OutboxPublisher {
     logger.info('Outbox publisher stopped');
   }
   
-  private async poll(): Promise<void> {
-    if (!this.running) return;
-    
+  /**
+   * Expiring needs only the database, so it goes on while Redis is down. Publishing waits for
+   * Redis to return; the guard keeps later ticks from piling up behind it.
+   */
+  private async tick(): Promise<void> {
+    await this.unlessBusy('expire', () => offerService.expireOverdueOffers());
+    await this.unlessBusy('publish', () => this.publishPending());
+  }
+  
+  private async unlessBusy(name: string, task: () => Promise<unknown>): Promise<void> {
+    if (!this.running || this.busy.has(name)) return;
+    this.busy.add(name);
     try {
-      // Before publishing, so the next rider is found in this same round
-      await offerService.expireOverdueOffers();
-      
-      const pendingEvents = await OutboxEvent.find({
-        status: OutboxEventStatus.PENDING,
-      })
-        .sort({ createdAt: 1 })
-        .limit(this.BATCH_SIZE)
-        .exec();
-      
-      if (pendingEvents.length > 0) {
-        logger.debug(`Found ${pendingEvents.length} pending outbox events`);
-      }
-      
-      for (const event of pendingEvents) {
-        await this.publishEvent(event);
-      }
-      
-      if (Date.now() - this.lastRecoveryAt > this.RECOVERY_INTERVAL_MS) {
-        this.lastRecoveryAt = Date.now();
-        await this.requeueLostOrders();
-      }
+      await task();
     } catch (error) {
-      logger.error('Error polling outbox:', error);
+      logger.error(`Outbox publisher failed to ${name}:`, error);
+    } finally {
+      this.busy.delete(name);
+    }
+  }
+  
+  private async publishPending(): Promise<void> {
+    const pendingEvents = await OutboxEvent.find({ status: OutboxEventStatus.PENDING })
+      .sort({ createdAt: 1 })
+      .limit(this.BATCH_SIZE);
+    for (const event of pendingEvents) await this.publishEvent(event);
+    
+    if (Date.now() - this.lastRecoveryAt > this.RECOVERY_INTERVAL_MS) {
+      this.lastRecoveryAt = Date.now();
+      await this.requeueLostOrders();
     }
   }
   
@@ -100,7 +95,7 @@ export class OutboxPublisher {
     );
   }
   
-  private async publishEvent(event: any): Promise<void> {
+  private async publishEvent(event: IOutboxEvent): Promise<void> {
     try {
       // Every event type means the same thing: this order needs a rider
       await dispatchQueue.add(
@@ -114,18 +109,16 @@ export class OutboxPublisher {
       await event.save();
       
       logger.debug('Outbox event published', { eventId: event._id, orderId: event.aggregateId });
-    } catch (error: any) {
-      logger.error('Failed to publish outbox event', {
-        eventId: event._id,
-        error: error.message,
-      });
+    } catch (error) {
+      const { message } = error as Error;
+      logger.error('Failed to publish outbox event', { eventId: event.id, error: message });
       
       event.attempts += 1;
       
       if (event.attempts >= 10) {
         event.status = OutboxEventStatus.FAILED;
         event.failedAt = new Date();
-        event.error = error.message;
+        event.error = message;
       }
       
       await event.save();
