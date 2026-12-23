@@ -185,8 +185,9 @@ An earlier build of the same day, with CPU limits:
 | Laptop container, 512 MB | 0.1 | Did not finish in 275 s | Not measured |
 | Live site, Render free plan | 0.1 | 146 of 300, many requests timed out | 0, 0 |
 
-On 23 December, after a token-checking fix that saved about 15% of CPU, the live free site delivered 40 of
-40 orders with 20 riders in 60 seconds, without errors (p50 2.8 s).
+The current version on the live free site, with a lighter load of 40 orders in 42 seconds and 20 riders,
+delivered 40 of 40 without errors: p50 2.9 s, p95 4.0 s, no slot mismatches. The full load was not repeated
+there with this version.
 
 Under overload the rules held, but orders waited. The free plan is too small for this load. The app
 used about 150 MB of memory in the containers.
@@ -205,7 +206,7 @@ used about 150 MB of memory in the containers.
 
 ## Known limitations
 
-- AI answers took 3 to 13 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
+- AI answers took 2 to 9 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
 - Support answers are fixed English sentences chosen by the AI, so they are never wrong about the order but less conversational, and a question in Hindi is answered in English.

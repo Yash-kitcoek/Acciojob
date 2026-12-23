@@ -1,0 +1,43 @@
+{
+  "target": "https://tomato-live-dispatch.onrender.com",
+  "at": "2026-12-23T08:28:51.804Z",
+  "simulator": {
+    "node": "v24.18.0",
+    "cpu": "AMD Ryzen 7 7435HS",
+    "cores": 16,
+    "seed": 1
+  },
+  "orders": 40,
+  "ordersCreated": 40,
+  "ordersPaid": 40,
+  "ordersReady": 40,
+  "ordersAccepted": 40,
+  "riders": 20,
+  "ordersPlacedInSeconds": 42,
+  "totalSeconds": 67,
+  "delivered": 40,
+  "notDelivered": 0,
+  "offers": 40,
+  "offersLeftToExpire": 0,
+  "doubleAssignments": 0,
+  "capacityViolations": 0,
+  "ordersNotMatchingServer": 0,
+  "slotsNotReleased": 0,
+  "serverChecks": {
+    "double_assignments": 0,
+    "capacity_violations": 0,
+    "slot_mismatches": 0,
+    "outbox_failed": 0,
+    "stalled_jobs": 0
+  },
+  "requests": 1258,
+  "requestsPerSecond": 19,
+  "errorRatePercent": 0,
+  "readyToAcceptedMs": {
+    "average": 2975,
+    "p50": 2880,
+    "p95": 4018,
+    "max": 4343
+  },
+  "unexpectedResponses": {}
+}

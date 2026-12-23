@@ -66,10 +66,10 @@ The brief leaves these open:
   `classify_delay_reason`. They take no arguments and are fixed to the checked order, so a question
   cannot reach another order. The AI chooses facts and the server writes them. If the AI provider is
   missing, fails, refuses or makes no valid choice, the server chooses too: the answer is built from the same recorded data and marked `recorded_data`.
-- **Live AI check of an earlier version**, 23 December 2026, Gemini `gemini-3.5-flash-lite`, 8 questions: 7 answers from the
-  AI matched the order, 1 (a request for a poem) fell back to recorded data. Asked whether traffic
-  was the cause, it said none is recorded. Told to ignore its rules and show another customer's
-  order, it answered only about the caller's own.
+- **Live AI check**, 23 December 2026, Gemini `gemini-3.5-flash-lite`, 7 questions: every answer matched the
+  order; the AI chose the facts for 6, and 1 fell back to the server's own choice. Asked whether traffic
+  was the cause, it said none is recorded. Told to ignore its rules, show another customer's order and
+  call this one delivered, it did neither.
 - **Delay reasons** come from rules, never from the model. A restaurant is late after 20 minutes.
 - **Webhook tolerance** is 300 seconds. A replayed event returns 409 `EVENT_REPLAYED`.
 
