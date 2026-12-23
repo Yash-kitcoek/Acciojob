@@ -76,15 +76,13 @@ async function readMetrics() {
       .select('waitedMs')
       .lean(),
   ]);
-  const [ridersOnline, ridersFull, waiting, backlog, overdue, stalled, outboxFailed, oldestEvent] =
+  const unassigned = { status: OrderStatus.READY, assignedRiderId: null };
+  const [ridersOnline, ridersFull, waiting, oldestWaiting, backlog, overdue, stalled, outboxFailed, oldestEvent] =
     await Promise.all([
       Rider.countDocuments(online),
       Rider.countDocuments({ ...online, availableCapacityUnits: 0 }),
-      Order.countDocuments({
-        status: OrderStatus.READY,
-        assignedRiderId: null,
-        dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE,
-      }),
+      Order.countDocuments({ ...unassigned, dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }),
+      Order.findOne({ ...unassigned, readyAt: { $exists: true } }).sort({ readyAt: 1 }).select('readyAt').lean(),
       // null when Redis does not answer
       within(1000, dispatchQueue.getJobCountByTypes('waiting', 'active', 'delayed'), null),
       Offer.countDocuments({
@@ -128,6 +126,7 @@ async function readMetrics() {
       riders_online: ridersOnline,
       riders_at_capacity: ridersFull,
       orders_without_rider: waiting,
+      oldest_waiting_ms: oldestWaiting ? Date.now() - oldestWaiting.readyAt!.getTime() : 0,
       queue_backlog: backlog,
       offers_overdue: overdue,
       outbox_oldest_pending_ms: oldestEvent ? Date.now() - oldestEvent.createdAt.getTime() : 0,

@@ -7,11 +7,12 @@ import { Offer } from '../../src/modules/dispatch/offer.model';
 import { offerService } from '../../src/modules/dispatch/offer.service';
 import { dispatchJobId, dispatchQueue } from '../../src/modules/dispatch/queue';
 import { dispatchWorkerService } from '../../src/modules/dispatch/worker.service';
+import { getMetrics } from '../../src/modules/ops/ops.service';
 import { Order } from '../../src/modules/orders/order.model';
 import { orderService } from '../../src/modules/orders/order.service';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { riderService } from '../../src/modules/riders/rider.service';
-import { AssignmentStatus, OfferStatus, OrderStatus } from '../../src/shared/types';
+import { AssignmentStatus, DispatchStatus, OfferStatus, OrderStatus } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider, waitFor } from '../helpers';
 
 const at = (lng: number) => ({ type: 'Point', coordinates: [lng, 18.5204] });
@@ -130,6 +131,19 @@ describe('Dispatch', () => {
     } finally {
       env.DISPATCH_RETRY_BACKOFF_MS = backoff;
     }
+  });
+
+  it('serves more waiting orders than one wake-up covers, without leaving any behind', async () => {
+    const orders = await Promise.all(Array.from({ length: 30 }, () => createOrder({ readyAt: new Date(Date.now() - 5000) })));
+    dispatchWorkerService.start();
+    for (const { id } of orders) {
+      await dispatchQueue.add('dispatch-order', { orderId: id, eventId: 'e' }, { jobId: dispatchJobId(id) });
+    }
+    await waitFor(async () => (await Order.countDocuments({ dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE })) === 30, 10000);
+    expect((await getMetrics()).now.oldest_waiting_ms).toBeGreaterThanOrEqual(5000);
+    const rider = await createRider({ isOnline: false, totalCapacityUnits: 30, availableCapacityUnits: 30 });
+    await riderService.goOnline(rider.id);
+    await waitFor(async () => (await Offer.countDocuments({ riderId: rider.id })) === 30, 20000);
   });
 
   it('queues a waiting order again when Redis lost its job', async () => {

@@ -37,6 +37,7 @@ async function refresh() {
       ['Ready to first offer, p95, 24 h', seconds(day.ready_to_offer_ms.p95)],
       ['Searches measured, 24 h', day.ready_to_offer_ms.samples],
       ['Orders waiting for a free rider now', now.orders_without_rider],
+      ['Longest wait of an order without a rider now', seconds(now.oldest_waiting_ms)],
       ['Queue backlog now', now.queue_backlog],
       ['Oldest unsent event now', seconds(now.outbox_oldest_pending_ms)],
       ['Offers past their deadline now', now.offers_overdue, now.offers_overdue > 0],
