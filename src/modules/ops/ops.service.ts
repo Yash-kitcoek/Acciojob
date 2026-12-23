@@ -76,13 +76,15 @@ async function readMetrics() {
       .select('waitedMs')
       .lean(),
   ]);
+  // After this long an order stops searching and waits to be cancelled
+  const givenUpBefore = new Date(Date.now() - env.DISPATCH_GIVE_UP_MINUTES * 60000);
   const unassigned = { status: OrderStatus.READY, assignedRiderId: null };
   const [ridersOnline, ridersFull, waiting, oldestWaiting, backlog, overdue, stalled, outboxFailed, oldestEvent] =
     await Promise.all([
       Rider.countDocuments(online),
       Rider.countDocuments({ ...online, availableCapacityUnits: 0 }),
       Order.countDocuments({ ...unassigned, dispatchStatus: DispatchStatus.NO_RIDER_AVAILABLE }),
-      Order.findOne({ ...unassigned, readyAt: { $exists: true } }).sort({ readyAt: 1 }).select('readyAt').lean(),
+      Order.findOne({ ...unassigned, readyAt: { $gt: givenUpBefore } }).sort({ readyAt: 1 }).select('readyAt').lean(),
       // null when Redis does not answer
       within(1000, dispatchQueue.getJobCountByTypes('waiting', 'active', 'delayed'), null),
       Offer.countDocuments({
