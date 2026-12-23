@@ -1,0 +1,87 @@
+{
+  "target": "http://localhost:4998",
+  "at": "2026-12-23T11:32:00.576Z",
+  "simulator": {
+    "node": "v24.18.0",
+    "cpu": "AMD Ryzen 7 7435HS",
+    "cores": 16,
+    "memoryGb": 16,
+    "seed": 1
+  },
+  "commit": {
+    "simulator": "24db1f8",
+    "dirty": false,
+    "server": null
+  },
+  "orders": 300,
+  "windowSeconds": 120,
+  "created": {
+    "total": 300,
+    "inWindow": 300,
+    "lastAtSeconds": 112.5
+  },
+  "paid": {
+    "total": 300,
+    "inWindow": 300,
+    "lastAtSeconds": 112.5
+  },
+  "ready": {
+    "total": 300,
+    "inWindow": 300,
+    "lastAtSeconds": 112.5
+  },
+  "ordersAcceptedByRider": 300,
+  "ordersOfOthersAccepted": 0,
+  "riders": 100,
+  "totalSeconds": 136,
+  "delivered": 300,
+  "deliveredButAnswerLost": 0,
+  "notDelivered": 0,
+  "undeliveredByStatus": {},
+  "offers": 312,
+  "offersLeftToExpire": 12,
+  "batchedOffers": 81,
+  "doubleAssignments": 0,
+  "capacityViolations": 0,
+  "ordersNotMatchingServer": 0,
+  "slotsNotReleased": 0,
+  "wholeServer": {
+    "allTime": {
+      "double_assignments": 0,
+      "capacity_violations": 0,
+      "slot_mismatches": 0,
+      "reservations_without_rider": 0,
+      "outbox_failed": 0,
+      "stalled_jobs": 0
+    },
+    "afterRun": {
+      "riders_online": 100,
+      "riders_at_capacity": 0,
+      "orders_searching": 0,
+      "orders_search_stopped": 0,
+      "oldest_waiting_ms": 0,
+      "queue_backlog": 0,
+      "offers_overdue": 0,
+      "outbox_oldest_pending_ms": 0,
+      "slots_reserved": 0
+    }
+  },
+  "requests": 18606,
+  "requestsPerSecond": 131,
+  "errorRatePercent": 0,
+  "readyToFirstOfferMs": {
+    "samples": 300,
+    "average": 521,
+    "p50": 523,
+    "p95": 962,
+    "max": 1021
+  },
+  "readyToAcceptedMs": {
+    "samples": 300,
+    "average": 2486,
+    "p50": 1303,
+    "p95": 2229,
+    "max": 32521
+  },
+  "unexpectedResponses": {}
+}

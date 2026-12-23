@@ -162,7 +162,7 @@ for secrets with Gitleaks.
 from the outside that nothing is assigned twice. Riders accept every offer twice at once and ignore
 about 3% of offers. For the simulator the brief suggests, run it with `200 100`.
 
-Run on 23 December 2026 at the brief's pace, on commit `24db1f8` without local changes, on one laptop with one process of each kind (Node.js 24,
+Run on 23 December 2026 at the brief's pace, on commit `049c4ed` without local changes, with batching off, on one laptop with one process of each kind (Node.js 24,
 MongoDB 6, Redis 7):
 
 | Measure | Result |
@@ -174,10 +174,12 @@ MongoDB 6, Redis 7):
 | Riders over capacity | 0 |
 | Slots left reserved, riders whose slots do not add up (server) | 0, 0 |
 | Offers, left to expire on purpose | 312, 12 |
-| Offers of a second order on the same route (every order here goes to one address) | 81 |
 | Ready to first offer (server) | average 0.5 s, p95 1.0 s |
-| Ready to accepted (rider asks once a second) | average 2.5 s, p50 1.3 s, p95 2.2 s, max 33 s |
-| Requests, errors | 18,606 (131 per second), 0% |
+| Ready to accepted (rider asks once a second) | average 2.5 s, p50 1.3 s, p95 2.2 s, max 61 s (ignored by two riders in a row) |
+| Requests, errors | 24,242 (127 per second), 0% |
+
+With `ENABLE_BATCHING=true` the same run on commit `24db1f8` also delivered 300 of 300, with 81 batched offers and
+no double assignments. Every order in the simulation goes to one address, so real numbers would be lower.
 
 The raw output is in [docs/results](./docs/results). The simulator also reads the server's own safety
 counters, so the result does not rest on what the simulated riders believe.
