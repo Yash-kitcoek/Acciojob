@@ -27,6 +27,6 @@ export function findUnsupportedClaim(reply: string, { status, hasRider, minutes 
   ) {
     return 'picked up';
   }
-  if (!hasRider && /\b(your|the|a) rider (is|has)\b/i.test(reply)) return 'rider';
+  if (!hasRider && /\b(your|the|a) rider (is|has)\b(?! not (yet )?(been )?(assigned|found))/i.test(reply)) return 'rider';
   return null;
 }

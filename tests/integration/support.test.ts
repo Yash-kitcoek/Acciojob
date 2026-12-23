@@ -180,6 +180,14 @@ describe('Support with an AI provider', () => {
     }
   });
 
+  it('accepts being told that there is no rider yet', async () => {
+    const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
+    for (const truth of ['A rider has not been assigned yet.', 'Your rider has not yet been assigned.']) {
+      replies.push(callTool('get_order_tracking'), say(truth));
+      expect((await ask(order.id, 'Where is my order?')).body).toMatchObject({ source: 'ai', answer: truth });
+    }
+  });
+
   it('accepts true statements about time, rider and status', async () => {
     await createRider();
     const order = await createOrder();
