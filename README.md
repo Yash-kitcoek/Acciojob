@@ -141,7 +141,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **135 of 135 passed** in 35
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **136 of 136 passed** in 35
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same

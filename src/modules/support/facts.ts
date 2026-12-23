@@ -47,7 +47,7 @@ const WRITE: Record<Fact, (facts: SupportFacts) => string | null> = {
   RIDER: ({ details, tracking }) => {
     if (!tracking.rider_assigned) return details.status === OrderStatus.READY ? 'No rider is assigned yet.' : null;
     if (tracking.location_is_stale) {
-      return `We do not have a current rider location; the last update was ${tracking.location_age_minutes} minutes ago.`;
+      return `We do not have a current rider location; the last update was ${tracking.location_age_minutes} minute${tracking.location_age_minutes === 1 ? '' : 's'} ago.`;
     }
     const target = details.status === OrderStatus.READY ? 'the restaurant' : 'your address';
     return `The rider is about ${tracking.distance_km} km from ${target}.`;

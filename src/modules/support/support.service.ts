@@ -48,7 +48,7 @@ export class SupportService {
         const picked = await askModel(question, describeTools(tools, (name) => called.add(name)));
         const missing = needs.tools.filter((name) => !called.has(name));
         if (missing.length > 0) throw new Error(`Answered without looking up: ${missing.join(', ')}`);
-        chosen = picked;
+        chosen = picked.length > 0 || needs.facts.length > 0 ? picked : ['OUT_OF_SCOPE'];
       } catch (error) {
         logger.warn('AI choice not used, answering from recorded data', { error: (error as Error).message });
       }

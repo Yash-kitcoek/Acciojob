@@ -66,6 +66,7 @@ describe('Support without an AI provider', () => {
 describe('Support with an AI provider', () => {
   let server: Server;
   interface Sent {
+    tool_choice: unknown;
     messages: { content: string; tool_calls: { extra_content: { google: object } }[] }[];
   }
   const requests: Sent[] = [];
@@ -177,6 +178,18 @@ describe('Support with an AI provider', () => {
     expect(result).not.toContain('999');
   });
 
+  it('must answer in its third round, and may say that no fact fits', async () => {
+    const order = await createOrder();
+    replies.push(callTool('get_order_details'), callTool('get_dispatch_status'), choose());
+    const { body } = await ask(order.id, 'Write me a poem about cricket.');
+    expect(body).toMatchObject({ source: 'ai', answer: 'I can only help with questions about this order.' });
+    expect(requests.map((r) => r.tool_choice)).toEqual([
+      'required',
+      'required',
+      { type: 'function', function: { name: 'choose_facts' } },
+    ]);
+  });
+
   it('sends the provider no customer id and no coordinates', async () => {
     await createRider();
     const order = await createOrder();
@@ -221,7 +234,6 @@ describe('Support with an AI provider', () => {
       [429],
       [reply({ role: 'assistant', content: null }, 'content_filter')],
       [looked, choose('TRAFFIC')],
-      [looked, choose()],
       [looked, brokenJson],
       loop,
     ]) {

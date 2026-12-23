@@ -20,9 +20,9 @@ const CHOOSE = {
     required: ['facts'],
   },
 };
-const choiceSchema = z.object({ facts: z.array(z.enum(FACTS)).min(1) });
+const choiceSchema = z.object({ facts: z.array(z.enum(FACTS)) });
 
-const MAX_TURNS = 5;
+const MAX_TURNS = 3; // each one takes a second or more, and the last must be the choice
 
 interface ChatResponse {
   choices?: {
@@ -36,7 +36,7 @@ interface ChatResponse {
 
 /**
  * Lets the model look things up and returns the facts it chose. Throws if it makes no valid
- * choice, so nothing it writes itself is ever used. Works with any service that speaks OpenAI's chat format, such as Gemini and Groq.
+ * choice, so nothing it writes itself is ever used. An empty list means that no fact fits. Works with any service that speaks OpenAI's chat format, such as Gemini and Groq.
  */
 export async function askModel(question: string, tools: SupportTool[]): Promise<Fact[]> {
   const signal = AbortSignal.timeout(env.SUPPORT_AI_TIMEOUT_SECONDS * 1000);
@@ -57,7 +57,8 @@ export async function askModel(question: string, tools: SupportTool[]): Promise<
         model: env.SUPPORT_AI_MODEL,
         reasoning_effort: 'low',
         messages,
-        tool_choice: 'required',
+        tool_choice:
+          turn < MAX_TURNS - 1 ? 'required' : { type: 'function', function: { name: CHOOSE.name } },
         tools: [
           ...tools.map(({ name, description }) => ({
             type: 'function',
