@@ -155,6 +155,29 @@ describe('Order status', () => {
     expect((await Assignment.findOne({ orderId }))!.status).toBe('COMPLETED');
   });
 
+  it('refuses to move an order whose assignment is missing or does not match, and changes nothing', async () => {
+    const admin = token('admin', 'admin-1');
+    const corrupt = [
+      ['missing', 'PICKED_UP', (orderId: string) => Assignment.deleteOne({ orderId })],
+      ['of another rider', 'PICKED_UP', (orderId: string) => Assignment.updateOne({ orderId }, { riderId: 'other' })],
+      ['already completed', 'CANCELLED', (orderId: string) => Assignment.updateOne({ orderId }, { status: 'COMPLETED' })],
+      ['not picked up', 'DELIVERED', async (orderId: string) => {
+        await setStatus(orderId, admin, 'PICKED_UP');
+        await Assignment.updateOne({ orderId }, { status: 'ASSIGNED' });
+      }],
+    ] as const;
+    for (const [name, to, damage] of corrupt) {
+      await clearDatabase();
+      const { orderId, riderId } = await assignedOrder();
+      await damage(orderId);
+      const before = (await Order.findById(orderId))!.status;
+      const response = await setStatus(orderId, admin, to);
+      expect([name, response.status, response.body.error?.code]).toEqual([name, 500, 'ASSIGNMENT_INCONSISTENT']);
+      expect((await Order.findById(orderId))!.status).toBe(before);
+      expect(await capacity(riderId)).toBe(4);
+    }
+  });
+
   it('follows the cancellation policy', async () => {
     const cancel = async (status: OrderStatus, bearer: string) =>
       (await setStatus((await createOrder({ status })).id, bearer, 'CANCELLED')).status;

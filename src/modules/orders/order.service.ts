@@ -18,7 +18,7 @@ import {
   OfferStatus,
   OrderStatus,
 } from '../../shared/types';
-import { ConflictError, ForbiddenError, isDuplicateKey, NotFoundError } from '../../shared/errors';
+import { AppError, ConflictError, ForbiddenError, isDuplicateKey, NotFoundError } from '../../shared/errors';
 import { logger } from '../../shared/logger';
 
 export interface CreateOrderDTO {
@@ -50,10 +50,11 @@ const TRANSITIONS: Partial<Record<OrderStatus, Partial<Record<OrderStatus, Role[
   },
 };
 
-const ASSIGNMENT_CHANGES: Partial<Record<OrderStatus, [AssignmentStatus, string]>> = {
-  [OrderStatus.PICKED_UP]: [AssignmentStatus.PICKED_UP, 'pickedUpAt'],
-  [OrderStatus.DELIVERED]: [AssignmentStatus.COMPLETED, 'completedAt'],
-  [OrderStatus.CANCELLED]: [AssignmentStatus.CANCELLED, 'cancelledAt'],
+/** From, to and timestamp of the assignment change that belongs to an order change. */
+const ASSIGNMENT_CHANGES: Partial<Record<OrderStatus, [AssignmentStatus, AssignmentStatus, string]>> = {
+  [OrderStatus.PICKED_UP]: [AssignmentStatus.ASSIGNED, AssignmentStatus.PICKED_UP, 'pickedUpAt'],
+  [OrderStatus.DELIVERED]: [AssignmentStatus.PICKED_UP, AssignmentStatus.COMPLETED, 'completedAt'],
+  [OrderStatus.CANCELLED]: [AssignmentStatus.ASSIGNED, AssignmentStatus.CANCELLED, 'cancelledAt'],
 };
 
 function isOwner(actor: JWTPayload, order: IOrder): boolean {
@@ -185,7 +186,7 @@ export class OrderService {
         order.dispatchStatus = DispatchStatus.NOT_QUEUED;
       }
       await order.save({ session });
-      await this.updateAssignment(orderId, to, session);
+      await this.updateAssignment(order, session);
       return order;
     });
     
@@ -200,18 +201,23 @@ export class OrderService {
     return order;
   }
   
-  private async updateAssignment(orderId: string, to: OrderStatus, session: ClientSession) {
-    const change = ASSIGNMENT_CHANGES[to];
-    if (!change) return;
+  /** Moves the assignment along with its order. If the two disagree, neither changes. */
+  private async updateAssignment(order: IOrder, session: ClientSession) {
+    const change = ASSIGNMENT_CHANGES[order.status];
+    if (!change || !order.assignedRiderId) return; // no rider yet, so there is nothing to move
     
-    const [status, timestamp] = change;
+    const [from, to, timestamp] = change;
     const assignment = await Assignment.findOneAndUpdate(
-      { orderId },
-      { status, [timestamp]: new Date() },
+      { orderId: order.id, riderId: order.assignedRiderId, status: from },
+      { status: to, [timestamp]: new Date() },
       { session }
     );
+    if (!assignment) {
+      logger.error('Order and assignment disagree', { orderId: order.id, expected: from, requested: order.status });
+      throw new AppError('Order and assignment disagree, so nothing was changed', 500, 'ASSIGNMENT_INCONSISTENT');
+    }
     
-    if (assignment && to !== OrderStatus.PICKED_UP) {
+    if (order.status !== OrderStatus.PICKED_UP) {
       await Rider.updateOne(
         { _id: assignment.riderId },
         { $inc: { availableCapacityUnits: assignment.reservedUnits } },
