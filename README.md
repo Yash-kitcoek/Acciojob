@@ -20,7 +20,7 @@ visit after 15 idle minutes takes about a minute.
 | JWT auth, roles, object-level ownership, one error format, request ids | Implemented and tested |
 | Order state machine, required `Idempotency-Key` | Implemented and tested |
 | Signed payment webhook, replay-safe | Implemented and tested |
-| Rider location, offline after 60 seconds by the server's clock | Implemented and tested |
+| Rider location, offline 60 seconds after the last position | Implemented and tested |
 | Queue-driven dispatch with 30-second offers | Implemented and tested |
 | Live tracking (SSE) with ETA | Implemented and tested |
 | AI support: the AI chooses facts, the server writes them; delay classification | Implemented and tested |
@@ -141,7 +141,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **136 of 136 passed** in 35
+Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **146 of 146 passed** in 30
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
@@ -164,15 +164,16 @@ MongoDB 6, Redis 7):
 
 | Measure | Result |
 |---|---|
-| Orders, riders, slots per rider | 300 in 122 s, 100, 2 |
+| Orders created, paid and `READY` within the 120 s window | 300, 300, 300; the last at 112.5 s |
+| Riders, slots per rider | 100, 2 |
 | Delivered, still waiting | 300, 0 |
 | Orders given to two riders | 0 |
 | Riders over capacity | 0 |
 | Slots left reserved, riders whose slots do not add up (server) | 0, 0 |
-| Offers, left to expire on purpose | 308, 8 |
+| Offers, left to expire on purpose | 307, 7 |
 | Ready to first offer (server) | average 0.5 s, p95 1.0 s |
-| Ready to accepted (rider asks once a second) | average 2.0 s, p50 1.2 s, p95 2.0 s, max 32 s |
-| Requests, errors | 21,311 (126 per second), 0% |
+| Ready to accepted (rider asks once a second) | average 2.3 s, p50 1.3 s, p95 2.2 s, max 32 s |
+| Requests, errors | 16,915 (129 per second), 0% |
 
 The raw output is in [docs/results](./docs/results). The simulator also reads the server's own safety
 counters, so the result does not rest on what the simulated riders believe.
@@ -202,6 +203,7 @@ used about 150 MB of memory in the containers.
 | 23 Dec 2026 | Claude Code | Upgrade Mongoose, Zod, BullMQ and Vitest; `npm audit` went from 17 to 0 findings | Automated tests, 200-order simulation | Pending author review |
 | 23 Dec 2026 | Claude Code | Hardening: required keys, role tests, Redis outage, AI claim checks, audit trail, limits, metrics | Automated tests, a real Redis outage, 300-order simulation | Pending author review |
 | 23 Dec 2026 | Claude Code | Reliability: offline riders, server-clock presence, tracking recovery, AI facts, slot ledger, wake-up, CI | Failing test first for each defect, real Redis outage, 300-order simulation | Pending author review |
+| 23 Dec 2026 | Claude Code | Third audit: old and missing positions, strict 60-second rule on accept, assignment checks, demo cleanup, settings checks, simulator timing | Failing test first for each defect, 300-order simulation | Pending author review |
 | 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
 
 ## Known limitations
@@ -210,7 +212,7 @@ used about 150 MB of memory in the containers.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.
 - Support answers are fixed English sentences chosen by the AI, so they are never wrong about the order but less conversational, and a question in Hindi is answered in English.
-- A phone clock that is set back has its pings ignored until the rider counts as offline, for up to 60 seconds; then it recovers.
+- A phone whose clock is over 60 seconds slow counts as offline, unless it sends no timestamp. The server cannot tell it from an old position.
 - The live site on the free plan cannot handle 100 riders asking for offers every second; 0.5 CPU can.
 - The simulation is a short burst, not a sustained 50,000-order day.
 - There is no login; tokens come from the evaluation hook, the demo site or the token script.

@@ -51,13 +51,14 @@ The brief leaves these open:
 - **Dispatch progress** is a separate `dispatch_status`, not an order status.
 - **Offers**: a rider gets each order at most once. An offer reserves a slot when it is created.
   Late or repeated accepts return 409 (`OFFER_EXPIRED`, `OFFER_NOT_PENDING`). Going offline passes open
-  offers on at once. A rider who only stopped pinging may still accept in time.
+  offers on at once. So does an accept after 60 seconds without a location (409 `RIDER_OFFLINE`).
 - **Expiry**: the publisher checks `expiresAt` in the database every second, so no timer is lost in
   a restart. The accept route checks the deadline itself.
 - **No rider**: retried with backoff of up to 30 seconds, over 3 km growing to 10 km, for 60
   minutes. After that the order stays `NO_RIDER_AVAILABLE` until it is cancelled.
 - **Location body**: `{ "lat", "lng", "timestamp" }`; `timestamp` is optional, ISO 8601 or Unix.
-  It only puts pings in order; the 60 seconds count from when the server received one.
+  The 60 seconds count from when the position was taken, at the latest from its arrival. A position 60 seconds
+  old is not saved. A rider who never sent one gets no offers.
 - **Tracking** uses SSE. Every event is the complete current state, so a client that reconnects
   or misses an event is never wrong. Before pickup, the ETA goes through the restaurant.
 - **Support request**: `{ "order_id", "question" }`. Another customer's order and an unknown one
@@ -71,6 +72,7 @@ The brief leaves these open:
   was the cause, it said none is recorded. Told to ignore its rules, show another customer's order and
   call this one delivered, it did neither.
 - **Delay reasons** come from rules, never from the model. A restaurant is late after 20 minutes.
+- **Payment amounts** must be positive whole paise, otherwise 400; a wrong total returns 422.
 - **Webhook tolerance** is 300 seconds. A replayed event returns 409 `EVENT_REPLAYED`.
 
 | From | To | Who |

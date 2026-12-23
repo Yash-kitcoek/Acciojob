@@ -1,24 +1,39 @@
 {
   "target": "http://localhost:4998",
-  "at": "2026-12-23T08:02:29.533Z",
+  "at": "2026-12-23T10:05:24.572Z",
   "simulator": {
     "node": "v24.18.0",
     "cpu": "AMD Ryzen 7 7435HS",
     "cores": 16,
+    "memoryGb": 16,
     "seed": 1
   },
+  "commit": "a427146-dirty",
   "orders": 300,
-  "ordersCreated": 300,
-  "ordersPaid": 300,
-  "ordersReady": 300,
+  "windowSeconds": 120,
+  "created": {
+    "total": 300,
+    "inWindow": 300,
+    "lastAtSeconds": 112.4
+  },
+  "paid": {
+    "total": 300,
+    "inWindow": 300,
+    "lastAtSeconds": 112.5
+  },
+  "ready": {
+    "total": 300,
+    "inWindow": 300,
+    "lastAtSeconds": 112.5
+  },
   "ordersAccepted": 300,
   "riders": 100,
-  "ordersPlacedInSeconds": 122,
-  "totalSeconds": 169,
+  "totalSeconds": 131,
   "delivered": 300,
   "notDelivered": 0,
-  "offers": 308,
-  "offersLeftToExpire": 8,
+  "undeliveredByStatus": {},
+  "offers": 307,
+  "offersLeftToExpire": 7,
   "doubleAssignments": 0,
   "capacityViolations": 0,
   "ordersNotMatchingServer": 0,
@@ -30,14 +45,30 @@
     "outbox_failed": 0,
     "stalled_jobs": 0
   },
-  "requests": 21311,
-  "requestsPerSecond": 126,
+  "serverNow": {
+    "riders_online": 100,
+    "riders_at_capacity": 0,
+    "orders_without_rider": 0,
+    "oldest_waiting_ms": 0,
+    "queue_backlog": 0,
+    "offers_overdue": 0,
+    "outbox_oldest_pending_ms": 0,
+    "slots_reserved": 0
+  },
+  "serverReadyToOfferMs": {
+    "samples": 320,
+    "average": 540,
+    "p50": 532,
+    "p95": 976
+  },
+  "requests": 16915,
+  "requestsPerSecond": 129,
   "errorRatePercent": 0,
   "readyToAcceptedMs": {
-    "average": 1992,
-    "p50": 1164,
-    "p95": 2035,
-    "max": 32111
+    "average": 2312,
+    "p50": 1286,
+    "p95": 2153,
+    "max": 32227
   },
   "unexpectedResponses": {}
 }

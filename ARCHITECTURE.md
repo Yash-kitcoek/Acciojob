@@ -102,7 +102,9 @@ rider may have changed since the search.
 **No rider.** The job is delayed with backoff of up to 30 seconds and tried again for 60 minutes. When a
 rider goes online, pings after a silence, or gets a slot back, orders waiting within 10 km search again at
 once (`wake.ts`). That is only a shortcut: if it fails, the delayed job still runs. Ordinary pings do
-not trigger it, and an order has one job, so waking it twice does nothing extra.
+not trigger it, and an order has one job, so waking it twice does nothing extra. One wake-up covers the 20
+oldest orders; a rider has far fewer slots than that, and every other order still searches again within 30
+seconds. `oldest_waiting_ms` in the metrics shows the longest wait of an order still searching.
 
 ### Offers
 
@@ -119,8 +121,12 @@ the same document from `PENDING`, so exactly one wins, however close together th
 - **Going offline** ends the rider's open offers in the same transaction and queues those orders for the
   next rider, so nobody waits for the 30 seconds. An accept at the same moment either wins completely
   or is refused with `OFFER_NOT_PENDING`.
-- **A silent rider** gets no new offers after 60 seconds, but may still accept an open one in time:
-  the accept itself shows that the rider is there. This is a choice; the brief does not cover it.
+- **A silent rider** is offline after 60 seconds, for open offers too. The accept is refused with
+  `RIDER_OFFLINE`, and the same transaction frees the slot and queues the order for the next rider. An
+  earlier version let such a rider accept; the brief's rule has no such exception.
+- **Order and assignment move together.** Pickup, delivery and cancellation each require the assignment of
+  that rider in the state before. If it is missing or different, nothing changes and the route returns 500
+  `ASSIGNMENT_INCONSISTENT`, because continuing would leak or double a slot.
 - **Expiry survives restarts.** `expiresAt` is in the database and checked every second. There are no
   in-memory timers.
 
@@ -133,6 +139,7 @@ Each search records the riders nearer than the chosen one and why they were pass
 `STALE_LOCATION`, `INSUFFICIENT_CAPACITY`, `ALREADY_OFFERED` or `RESERVATION_CONFLICT`. Offers that
 expired, or ended because the rider went offline, are recorded too. `GET /api/orders/:id/dispatch` shows them, and AI support uses them as evidence.
 
+Each record lists at most the 10 nearest riders passed over, so in a crowded area some are not listed.
 It is written after the offer commits and its errors are only logged, so it can never undo or block
 a dispatch. The price is that a crash at that moment loses one record. Records hold distances, not
 positions, and are deleted after 7 days.
@@ -158,11 +165,24 @@ The queue delivers at least once, so every step can safely run again.
 A ping is one conditional update: overwrite the rider's position if the new timestamp is not older.
 Out-of-order pings therefore lose. No history is kept, so data does not grow with pings.
 
-Two clocks are kept apart. The phone's time (`recordedAt`) only puts pings in order. The server's time
-(`lastPingAt`) decides who is online. A phone with a wrong clock can therefore neither stay online while
-silent nor drop out while active. After 60 seconds of silence any ping is accepted, so a phone whose
-clock was set back recovers by itself. Riders saved before this change have no `recordedAt`; their next
-ping sets it, so no migration is needed.
+Two times are kept. `recordedAt` is the phone's time and only puts pings in order. `lastPingAt` is the
+earlier of the phone's and the server's time, and decides who is online. So being online needs both a
+recent message and a recent position:
+
+| Ping | Result |
+|---|---|
+| More than 30 seconds in the future | 400 |
+| Up to 30 seconds in the future | Saved, but counts from its arrival, so a fast clock gains nothing |
+| 40 seconds old | Saved; the rider stays online for 20 more seconds |
+| 60 seconds old or more, or older than the stored one | `accepted: false`, nothing changes |
+| No timestamp | The server's time is used |
+
+A phone whose clock is more than 60 seconds slow therefore counts as offline until the clock is right. The
+server cannot tell a slow clock from an old position, and sending a rider based on an old position is worse.
+Such a phone can leave the timestamp out.
+
+A new rider has no position at all. The search skips riders without one and a reservation needs a fresh
+`lastPingAt`, so switching on without a ping brings no orders. No migration is needed.
 
 | Riders | Writes per second at one ping every 5 seconds |
 |---|---|
@@ -259,7 +279,9 @@ in MongoDB, so a restart does not reset it and several API processes share it.
 | `aiusages` | | AI questions per day |
 
 Every process waits for its indexes before it starts working. Creating a missing one never changes data;
-a unique index fails if existing records already break it.
+a unique index fails if existing records already break it. All three processes ask for the same indexes, which
+MongoDB treats as nothing to do. A separate migration step would save that, but a forgotten step would then
+mean running without the rule of one rider per order. Indexes are never dropped automatically.
 
 ## Operations
 
