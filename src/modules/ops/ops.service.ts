@@ -10,10 +10,12 @@ import { DispatchAttempt } from '../dispatch/dispatch-attempt.model';
 import { Offer } from '../dispatch/offer.model';
 import { dispatchQueue, gaveUpBefore, STALLED_COUNT_KEY } from '../dispatch/queue';
 import { Order } from '../orders/order.model';
-import { onlineCutoff, Rider } from '../riders/rider.model';
+import { isFresh, onlineCutoff, Rider } from '../riders/rider.model';
+import { classifyDelay, HELD_UP } from '../support/delay';
 
 const CACHE_MS = 5000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_CLASSIFIED = 2000; // the newest; keeps one read small however many orders there are
 const OVERDUE_AFTER_MS = 5000; // expiry runs every second
 
 /**
@@ -60,6 +62,49 @@ export async function readSlotLedger(): Promise<{
   }, { readConcern: { level: 'snapshot' } });
 }
 
+/**
+ * Why the unfinished orders of the last 24 hours are late, as they are now. Uses the same classifier
+ * as the support answers, and counts each order once.
+ */
+export async function readDelayReasons() {
+  const orders = await Order.find({
+    status: { $in: [OrderStatus.PLACED, OrderStatus.ACCEPTED, OrderStatus.READY, OrderStatus.PICKED_UP] },
+    createdAt: { $gt: new Date(Date.now() - DAY_MS) },
+  })
+    .sort({ createdAt: -1 })
+    .limit(MAX_CLASSIFIED)
+    .select('status dispatchStatus acceptedAt readyAt assignedRiderId')
+    .lean();
+  const waiting = orders.filter((o) => o.status === OrderStatus.READY && !o.assignedRiderId);
+  const [riders, expired] = await Promise.all([
+    Rider.find({ _id: { $in: orders.flatMap((o) => o.assignedRiderId ?? []) } }).select('lastPingAt').lean(),
+    Offer.aggregate<{ _id: string; count: number }>([
+      { $match: { orderId: { $in: waiting.map((o) => String(o._id)) }, status: OfferStatus.EXPIRED } },
+      { $group: { _id: '$orderId', count: { $sum: 1 } } },
+    ]),
+  ]);
+  const riderById = new Map(riders.map((r) => [String(r._id), r]));
+  const expiredByOrder = new Map(expired.map((e) => [e._id, e.count]));
+  
+  const counts = new Map(HELD_UP.map((reason) => [reason, 0]));
+  for (const order of orders) {
+    const rider = riderById.get(order.assignedRiderId ?? '');
+    const { reason } = classifyDelay({
+      status: order.status,
+      dispatchStatus: order.dispatchStatus,
+      acceptedAt: order.acceptedAt,
+      readyAt: order.readyAt,
+      expiredOffers: expiredByOrder.get(String(order._id)) ?? 0,
+      rider: rider?.lastPingAt ? { recorded_at: rider.lastPingAt, is_stale: !isFresh(rider) } : null,
+    });
+    if (counts.has(reason)) counts.set(reason, counts.get(reason)! + 1);
+  }
+  return {
+    unfinished_orders: orders.length,
+    delay_reasons: [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
+  };
+}
+
 /** Contains no ids, names or positions. */
 async function readMetrics() {
   const recent = { createdAt: { $gt: new Date(Date.now() - DAY_MS) } };
@@ -72,7 +117,8 @@ async function readMetrics() {
     return Object.fromEntries(groups.map(({ _id, count }) => [_id, count]));
   };
   
-  const [orders, offers, conflicts, batched, waits] = await Promise.all([
+  const [delays, orders, offers, conflicts, batched, waits] = await Promise.all([
+    readDelayReasons(),
     countBy(Order),
     countBy(Offer),
     DispatchAttempt.countDocuments({ ...recent, 'candidates.reason': 'RESERVATION_CONFLICT' }),
@@ -129,6 +175,7 @@ async function readMetrics() {
       offers,
       reservation_conflicts: conflicts,
       batched_offers: batched,
+      ...delays,
       ready_to_offer_ms: {
         samples: ms.length, // the latest 1000 at most
         average: ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null,

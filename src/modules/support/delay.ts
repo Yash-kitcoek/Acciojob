@@ -13,6 +13,16 @@ export type DelayReason =
   | 'ORDER_CLOSED'
   | 'UNKNOWN_OR_INSUFFICIENT_DATA';
 
+/** The reasons that mean an order is held up. The others say it is on its way, on time or finished. */
+export const HELD_UP: DelayReason[] = [
+  'AWAITING_PAYMENT',
+  'RESTAURANT_PREPARATION_DELAY',
+  'RIDER_SEARCH_DELAY',
+  'RIDER_OFFER_EXPIRED',
+  'LOCATION_STALE',
+  'UNKNOWN_OR_INSUFFICIENT_DATA',
+];
+
 export interface DelayFacts {
   status: OrderStatus;
   dispatchStatus: DispatchStatus;

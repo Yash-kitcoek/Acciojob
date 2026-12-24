@@ -16,6 +16,15 @@ function fill(id, rows) {
   );
 }
 
+const DELAYS = {
+  AWAITING_PAYMENT: 'Waiting for payment',
+  RESTAURANT_PREPARATION_DELAY: 'Restaurant is taking longer',
+  RIDER_SEARCH_DELAY: 'No free rider found',
+  RIDER_OFFER_EXPIRED: 'Riders let the offer expire',
+  LOCATION_STALE: 'Rider location is old',
+  UNKNOWN_OR_INSUFFICIENT_DATA: 'Unknown / insufficient data',
+};
+
 const seconds = (ms) => (ms === null ? 'no data' : `${(ms / 1000).toFixed(1)} s`);
 
 async function refresh() {
@@ -55,7 +64,14 @@ async function refresh() {
       ['Riders online', now.riders_online],
       ['Riders at capacity', now.riders_at_capacity],
     ]);
-    state.textContent = `Updated ${new Date(m.generated_at).toLocaleTimeString('en-GB')}. Refreshes every 10 seconds.`;
+    const delayed = day.delay_reasons.reduce((sum, { count }) => sum + count, 0);
+    fill('delays', day.delay_reasons.map(({ reason, count }) =>
+      [DELAYS[reason] ?? reason, `${count} (${delayed ? Math.round((100 * count) / delayed) : 0}%)`]));
+    const updated = new Date(m.generated_at).toLocaleTimeString('en-GB');
+    document.getElementById('delays-note').textContent = `${delayed
+      ? `${delayed} of ${day.unfinished_orders} unfinished orders from the last 24 hours are delayed.`
+      : `No delayed orders among ${day.unfinished_orders} unfinished ones from the last 24 hours.`} Updated ${updated}.`;
+    state.textContent = `Updated ${updated}. Refreshes every 10 seconds.`;
   } catch (error) {
     state.textContent = `Could not load metrics: ${error.message}. Trying again.`;
   }

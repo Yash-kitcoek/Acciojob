@@ -1,5 +1,6 @@
 /** The public contract, served at /docs. tests/integration/docs.test.ts checks it against the routes. */
 
+import { DelayReason, HELD_UP } from '../modules/support/delay';
 import { FACTS } from '../modules/support/facts';
 
 type Schema = Record<string, unknown>;
@@ -55,6 +56,14 @@ const item = object({
   price: { ...integer, minimum: 1, example: 24900, description: 'Paise for one' },
 });
 const noAuth = { security: [] };
+
+/** The delay part of the metrics; the real answer has more fields. */
+const metricsExample = (unfinished: number, counts: Partial<Record<DelayReason, number>>) => ({
+  last_24_hours: {
+    unfinished_orders: unfinished,
+    delay_reasons: HELD_UP.map((reason) => ({ reason, count: counts[reason] ?? 0 })).sort((a, b) => b.count - a.count),
+  },
+});
 
 export const openapi = {
   openapi: '3.0.3',
@@ -216,7 +225,37 @@ export const openapi = {
       get: {
         tags: ['Operations'],
         summary: 'Counts and dispatch times for the last 24 hours, the state now, and safety checks over all data (admin)',
-        ...responses(200, 'Metrics', { type: 'object' }, [401, 403]),
+        description:
+          '`last_24_hours.delay_reasons` counts unfinished orders created in the last 24 hours that are held up, each once, by the same rules as the support answers. The newest 2000 are looked at. Orders on time or on their way are only part of `unfinished_orders`.',
+        responses: {
+          200: {
+            description: 'Metrics',
+            content: {
+              'application/json': {
+                schema: object({
+                  generated_at: string,
+                  last_24_hours: {
+                    ...object({
+                      unfinished_orders: integer,
+                      delay_reasons: list(object({ reason: { type: 'string', enum: HELD_UP }, count: integer })),
+                    }),
+                    additionalProperties: true,
+                  },
+                  now: { type: 'object' },
+                  all_time: { type: 'object' },
+                  offer_seconds: integer,
+                }),
+                examples: {
+                  delayed: { summary: 'Some orders are held up', value: metricsExample(60, { RESTAURANT_PREPARATION_DELAY: 12, RIDER_SEARCH_DELAY: 8 }) },
+                  nothing_late: { summary: 'No delayed orders', value: metricsExample(4, {}) },
+                  unknown: { summary: 'Not enough recorded data', value: metricsExample(3, { UNKNOWN_OR_INSUFFICIENT_DATA: 2 }) },
+                },
+              },
+            },
+          },
+          401: { description: ERRORS[401], content: { 'application/json': { schema: ref('Error'), example: { error: { message: 'No token provided', code: 'UNAUTHORIZED' } } } } },
+          403: { description: ERRORS[403], content: { 'application/json': { schema: ref('Error'), example: { error: { message: 'Insufficient permissions', code: 'FORBIDDEN' } } } } },
+        },
       },
     },
     '/api/riders/me': {
