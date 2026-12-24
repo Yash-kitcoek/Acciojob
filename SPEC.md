@@ -75,7 +75,8 @@ The brief leaves these open:
   call this one delivered, it did neither.
 - **Live AI check**, 24 December 2026, commit `cc15f47`, the same 7 questions: the AI chose the facts for all 7, in 2 to
   3.5 seconds, and every answer matched the order. Earlier that day 2 of 6 answers had fallen back to the server's choice,
-  so a busy or rate-limited provider is now asked once more.
+  so a provider that answers 5xx is now asked once more. A burst of questions showed the free plan's limit per minute, so a
+  question now costs at most two calls instead of three.
 - **Delay reasons** come from rules, never from the model. A restaurant is late after 20 minutes.
 - **Payment amounts** must be positive whole paise, otherwise 400; a wrong total returns 422.
 - **Webhook tolerance** is 300 seconds. A replayed event returns 409 `EVENT_REPLAYED`.

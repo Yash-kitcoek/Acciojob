@@ -273,7 +273,8 @@ same 404. The model then looks things up with four read-only tools:
   sentences from the database (`facts.ts`). So the model can pick an unhelpful fact, but it cannot invent a
   status, place, time or cause.
 - For the brief's two questions the server always includes the facts they need, whatever was chosen.
-- A 429 or 5xx from the provider is tried once more after a second, within the same time limit.
+- A question costs at most two calls to the provider, lookups and then the choice, because free plans allow few calls
+  a minute. A 5xx is tried once more after a second, a 429 is not, because the limit lasts longer than that.
 - A failure, timeout, refusal or invalid choice makes the server choose the facts itself. The answer is
   then marked `recorded_data`.
 - The response lists the facts, the tools used, the delay reason, its evidence and a confidence.

@@ -288,7 +288,7 @@ commit.
 
 ## Known limitations
 
-- AI answers took 2 to 9 seconds on 23 December and use Gemini's free tier, which has usage limits. When it fails, answers come from recorded data.
+- AI answers took 2 to 9 seconds on 23 December and use Gemini's free tier, which has a limit per minute. After several quick questions, answers come from recorded data (`source: recorded_data`) until the minute has passed.
 - With `ENABLE_BATCHING=true`, for the second of two batched orders the ETA leaves out the first stop, at most 1 km.
 - The ETA uses straight lines at 20 km/h, not roads or traffic. It is labelled approximate.
 - Item prices come from the request, because the brief defines no menu.

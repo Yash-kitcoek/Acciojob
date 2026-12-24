@@ -178,13 +178,12 @@ describe('Support with an AI provider', () => {
     expect(result).not.toContain('999');
   });
 
-  it('must answer in its third round, and may say that no fact fits', async () => {
+  it('must answer in its second round, and may say that no fact fits', async () => {
     const order = await createOrder();
-    replies.push(callTool('get_order_details'), callTool('get_dispatch_status'), choose());
+    replies.push(callTool('get_order_details'), choose());
     const { body } = await ask(order.id, 'Write me a poem about cricket.');
     expect(body).toMatchObject({ source: 'ai', answer: 'I can only help with questions about this order.' });
     expect(requests.map((r) => r.tool_choice)).toEqual([
-      'required',
       'required',
       { type: 'function', function: { name: 'choose_facts' } },
     ]);
@@ -226,12 +225,12 @@ describe('Support with an AI provider', () => {
     }
   });
 
-  it('asks the provider once more after a temporary failure, but not after a refused request', async () => {
+  it('asks the provider once more after a temporary failure, but not when refused or over the rate limit', async () => {
     const order = await createOrder({ customerId: 'patient', status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
     for (const [failures, source, sent] of [
       [[503], 'ai', 3],
-      [[429], 'ai', 3],
       [[503, 503], 'recorded_data', 2],
+      [[429], 'recorded_data', 1],
       [[401], 'recorded_data', 1],
     ] as const) {
       requests.length = replies.length = 0;
