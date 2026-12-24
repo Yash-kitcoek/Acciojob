@@ -265,6 +265,9 @@ async function main() {
     (actors.riders as Actor[]).map(async (r) => (await call('GET', '/api/riders/me', r.token)).body.availableCapacityUnits)
   );
   
+  // Otherwise these riders would get the offers of the next run for another 60 seconds
+  await Promise.all((actors.riders as Actor[]).map((r) => call('PATCH', '/api/riders/me/availability', r.token, { isOnline: false })));
+  
   /** How many orders reached this step inside the time window, and when the last one did. */
   const step = (times: Map<string, number>) => ({
     total: times.size,
