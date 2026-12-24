@@ -33,7 +33,7 @@ interface Json {
   all_time: Record<string, number>;
   now: Record<string, number>;
   commit: string;
-  decisions: { waited_ms: number | null; candidates: { reason: string }[] }[];
+  decisions: { outcome: string; waited_ms: number | null; candidates: { reason: string }[] }[];
   offers: { offer_id: string; order_id: string }[];
   riders: Actor[];
   restaurants: Actor[];
@@ -53,7 +53,10 @@ function random(): number {
 }
 const any = <T>(list: T[]) => list[Math.floor(random() * list.length)];
 
+const RUN_ID = randomUUID();
 let requests = 0;
+let timeouts = 0;
+const latencies: Record<string, number[]> = {}; // per route, of every answered request
 let offersSeen = 0;
 const failures: Record<string, number> = {};
 const fail = (what: string) => { failures[what] = (failures[what] ?? 0) + 1; };
@@ -67,6 +70,8 @@ async function call(
   expected: number[] = [] // refusals that are part of the plan; anything else counts as a failure
 ): Promise<{ status: number; body: Partial<Json> }> {
   requests++;
+  const route = `${method} ${path.replace(/[0-9a-f]{24}/g, ':id')}`;
+  const sentAt = performance.now();
   try {
     const response = await fetch(BASE_URL + path, {
       method,
@@ -79,10 +84,11 @@ async function call(
       body: typeof body === 'object' ? JSON.stringify(body) : body,
     });
     const json = (await response.json()) as Json;
-    const route = path.replace(/[0-9a-f]{24}/g, ':id');
-    if (!response.ok && !expected.includes(response.status)) fail(`${response.status} ${method} ${route}`);
+    (latencies[route] ??= []).push(Math.round(performance.now() - sentAt));
+    if (!response.ok && !expected.includes(response.status)) fail(`${response.status} ${route}`);
     return { status: response.status, body: json };
   } catch (error) {
+    if ((error as Error).name === 'TimeoutError') timeouts++;
     fail(`network ${(error as Error).message}`);
     return { status: 0, body: {} };
   }
@@ -217,6 +223,7 @@ async function main() {
   await Promise.all(riding);
   await Promise.all(deliveries);
   // Only now is every request finished, so nothing below can still change
+  const underLoad = Object.fromEntries(Object.entries(latencies).map(([route, ms]) => [route, [...ms]]));
   const totalSeconds = Math.round((Date.now() - startedAt) / 1000);
   const delivered = ownDelivered();
   // Orders nobody delivered: record where they stopped, then cancel those that still can be
@@ -243,12 +250,14 @@ async function main() {
   );
   // The server's own time from ready to first offer, for the orders of this run only
   const offerWaits: number[] = [];
+  const outcomes: Record<string, number> = {};
   let batchedOffers = 0;
   await Promise.all(
     [...restaurants].map(async ([id, restaurant]) => {
       const { body } = await call('GET', `/api/orders/${id}/dispatch`, restaurant.token);
       const first = body.decisions?.find((d) => d.waited_ms !== null);
       if (first) offerWaits.push(first.waited_ms!);
+      for (const { outcome } of body.decisions ?? []) outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
       batchedOffers += (body.decisions ?? []).filter((d) => d.candidates.some((c) => c.reason === 'SAME_ROUTE')).length;
     })
   );
@@ -277,6 +286,7 @@ async function main() {
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const failed = Object.values(failures).reduce((a, b) => a + b, 0);
   const result = {
+    runId: RUN_ID,
     target: BASE_URL,
     at: new Date().toISOString(),
     simulator: { node: process.version, cpu: os.cpus()[0].model.trim(), cores: os.cpus().length, memoryGb: Math.round(os.totalmem() / 2 ** 30), seed: SEED },
@@ -294,6 +304,8 @@ async function main() {
     deliveredButAnswerLost: undelivered.DELIVERED ?? 0,
     notDelivered: ORDERS - delivered,
     undeliveredByStatus: undelivered, // cancelled afterwards where the status allows it
+    ordersStillWaiting: undelivered.READY ?? 0,
+    dispatchOutcomes: outcomes, // recorded by the server for the orders of this run
     offers: offersSeen,
     offersLeftToExpire: ignored,
     batchedOffers, // of a second order on the same route
@@ -305,9 +317,15 @@ async function main() {
     wholeServer: metrics && { allTime: (metrics as Json).all_time, afterRun: (metrics as Json).now },
     requests,
     requestsPerSecond: Math.round((1000 * requests) / (Date.now() - startedAt)),
+    timeouts, // no answer within 20 seconds
     errorRatePercent: Number(((100 * failed) / requests).toFixed(2)),
     readyToFirstOfferMs: times(offerWaits), // measured by the server
     readyToAcceptedMs: times(acceptWaits), // measured here; riders ask once a second
+    // Until the last delivery, before this script's own checks; requests without an answer are not included
+    latencyMs: {
+      all: times(Object.values(underLoad).flat()),
+      byRoute: Object.fromEntries(Object.entries(underLoad).map(([route, ms]) => [route, times(ms)])),
+    },
     unexpectedResponses: failures,
   };
   const json = JSON.stringify(result, null, 2);

@@ -54,6 +54,10 @@ export class DispatchWorkerService {
       logger.info('Dispatch job completed', {
         jobId: job.id,
         result: job.returnvalue,
+        // The wait of a job that ran more than once includes its planned delays
+        attempts: job.attemptsStarted,
+        waitedMs: (job.processedOn ?? 0) - job.timestamp,
+        tookMs: (job.finishedOn ?? 0) - (job.processedOn ?? 0),
       });
     });
     
