@@ -320,6 +320,42 @@ The strongest check is the slot ledger: for every rider, `total - free` slots mu
 open offers and unfinished orders. It reads all three in one snapshot. A leaked slot shows up as a
 mismatch even when every number still looks valid. Reservations of deleted riders are counted separately.
 
+**Delay reasons.** `last_24_hours.delay_reasons` runs the classifier of the support answers over the unfinished orders
+created in the last 24 hours, as they are now, and counts each order once. It is calculated when read, from three
+queries, for the newest 2,000 orders at most, and shared for 5 seconds. Only reasons that hold an order up are listed;
+orders on time or on their way are only part of `unfinished_orders`. An order whose rider or times are missing counts as
+`UNKNOWN_OR_INSUFFICIENT_DATA`.
+
+The admin route needs an admin token. The demo site shows the same totals without a login while `DEMO_MODE=true`; they
+contain no ids, names or positions.
+
+**Settings** are checked at startup, and an invalid one stops the process with its name, never its value. The API logs a
+warning for a missing secret or a value that differs from the brief. `npm run check-config` prints the full list.
+
+## Deployment and capacity
+
+| Part | Where | Plan |
+|---|---|---|
+| API, worker, publisher | One Render web service in Singapore, started by `dist/all.js` | Free, 0.1 CPU, 512 MB, sleeps after 15 idle minutes |
+| Queue | Render Key Value, `noeviction` | Free, loses its data on a restart; waiting orders are queued again from MongoDB |
+| Database | MongoDB Atlas in Mumbai, replica set | Free M0 |
+
+`/health/live` names the deployed commit. `/health/ready` checks MongoDB transactions and Redis.
+
+A local run at 119 requests per second, measured on 24 December 2026 with a CPU profile and MongoDB's own profiler:
+
+| Measured | Result |
+|---|---|
+| CPU of API, worker, publisher | 16%, 8% and 5% of one laptop core, including the profiler |
+| Event loop delay, 99th percentile | 12 ms, so nothing blocks it |
+| Dispatch and order queries | All use an index. Nearest-rider search: p50 2 ms, p95 5 ms |
+| Location ping in MongoDB | p50 9 ms, p95 19 ms |
+| Dispatch job | Waits p95 3 ms in the queue, runs p95 61 ms |
+
+So neither the queue nor a query limits the live site. The work is spread over Express, Mongoose and the database
+driver, and needs more than twice the CPU that the free plan has. Splitting the processes into three services would not
+help on free plans, because Render offers no free background workers.
+
 ## Security
 
 - Tokens carry the user and role, and are checked for signature, issuer, audience and expiry.

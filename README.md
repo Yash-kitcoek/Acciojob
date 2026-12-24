@@ -13,6 +13,39 @@ On the site you play every part: place an order, pay, mark it ready, accept it a
 the offer time out, and follow the delivery. No login is needed. On the free hosting plan, the first
 visit after 15 idle minutes takes about a minute.
 
+## How it works
+
+```mermaid
+flowchart LR
+  U[Customer, restaurant, rider] -->|HTTPS, JWT| API[API]
+  P[Payment provider] -->|signed webhook| API
+  API <-->|orders, outbox| M[(MongoDB)]
+  M --> PUB[Outbox publisher]
+  PUB -->|jobs| R[(Redis, BullMQ)]
+  R --> W[Dispatch worker]
+  W -->|reserve slot, create offer| M
+  API ==>|live tracking, SSE| U
+  API -->|lookups| AI[AI provider]
+```
+
+TypeScript, Node.js 22, Express, MongoDB (replica set), Redis with BullMQ, Zod, Vitest, Docker, GitHub Actions, Render.
+
+- **Roles**: customer, restaurant, rider and admin, from a signed JWT. Each sees and changes only its own orders.
+- **Order**: `PLACED` > `ACCEPTED` (verified payment only) > `READY` > `PICKED_UP` > `DELIVERED`. Customers may cancel
+  before `READY`, restaurants before pickup. Any other move returns 409.
+- **Who gets the offer**: the nearest rider within 3 km (growing to 10 km) who is online, sent a position less than 60
+  seconds old, has a free slot and was not asked before. The reservation checks all of this again in its transaction.
+- **30 seconds**: after that an accept returns 409, the slot is freed and the next rider is asked. The deadline is in the
+  database and is compared with the server's clock.
+- **No double assignment**: unique indexes allow one open offer and one assignment per order. Creating an offer takes the
+  rider's slot, so open offers count towards the limit.
+- **Tracking**: Server-Sent Events carry the complete state after every change. The ETA is straight-line distance at
+  20 km/h plus 3 minutes.
+- **AI support**: the AI looks up the order with four read-only tools and picks facts; the server writes the sentences. It
+  cannot invent a status. Without a provider, answers come from the same records.
+- **Delay reasons**: fixed rules over recorded data. [/ops.html](https://tomato-live-dispatch.onrender.com/ops.html)
+  shows how many unfinished orders each reason holds up.
+
 ## Features
 
 | Feature | Status |
@@ -28,7 +61,7 @@ visit after 15 idle minutes takes about a minute.
 | Dispatch audit trail: why each rider was offered an order or passed over | Implemented and tested |
 | Rate limits (bonus) | Implemented and tested |
 | Rider offer notifications (SSE) | Implemented and tested |
-| Operations metrics and page, with a check that every reserved slot adds up | Implemented and tested |
+| Operations page and metrics: delay reasons, dispatch times, a check that every reserved slot adds up | Implemented and tested |
 | Full 300-order load on the live site | Partly: works with 0.5 CPU, not on the free plan's 0.1 |
 | Batching two orders on one route to one rider (bonus) | Implemented and tested, off by default: the nearest rider comes first |
 | Surge-aware assignment (bonus) | Not implemented |
@@ -56,7 +89,7 @@ Beyond the brief:
 | `GET /api/orders/:id/dispatch`: why each nearby rider was offered the order or skipped | The order's restaurant |
 | `POST /api/orders/:id/dispatch`: search for a rider again | The order's restaurant |
 | `GET /api/riders/:id/offers/stream`: hear about offers at once (SSE) | That rider |
-| `GET /api/ops/metrics`: totals and dispatch times | Admin |
+| `GET /api/ops/metrics`: totals, dispatch times, delay reasons | Admin; the same totals are public on the demo site |
 
 An admin may use every order and rider route. Bodies and responses are in `/docs`. Errors always
 look like `{ "error": { "message": "...", "code": "..." } }`.
@@ -122,6 +155,8 @@ them, with the demo site, on http://localhost:4000:
 npm run build && npm start
 ```
 
+In production each process can also run alone: `npm run start:api`, `start:worker` and `start:publisher`.
+
 [.env.example](./.env.example) lists every setting with placeholders. The important ones:
 
 | Variable | Meaning |
@@ -132,6 +167,8 @@ npm run build && npm start
 | `SUPPORT_AI_API_KEY` | Optional, a Gemini key by default. Without it, support answers are built from recorded data only |
 | `ENABLE_BATCHING` | `true` may ask a rider up to 500 m farther than the nearest, to batch two orders. Off by default |
 | `LOCATION_TTL_SECONDS`, `OFFER_TTL_SECONDS` | 60 and 30, as the brief requires |
+
+`npm run check-config` lists every setting as set, default, missing or different from the brief, without showing a secret.
 
 `npm run db:seed` adds three fixed riders, a restaurant and an order. It deletes nothing and refuses a
 database that is not on your computer. `npm run db:indexes` creates and lists the indexes, which every
@@ -144,7 +181,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 23 December 2026, against MongoDB 6 and Redis 7 in Docker: **159 of 159 passed** in 32
+Last full run, 24 December 2026, against MongoDB 6 and Redis 7 in Docker: **167 of 167 passed** in 29
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
@@ -162,21 +199,30 @@ for secrets with Gitleaks.
 from the outside that nothing is assigned twice. Riders accept every offer twice at once and ignore
 about 3% of offers. For the simulator the brief suggests, run it with `200 100`.
 
-Run on 23 December 2026 at the brief's pace, on commit `049c4ed` without local changes, with batching off, on one laptop with one process of each kind (Node.js 24,
-MongoDB 6, Redis 7):
+#### Local results
+
+Run on 24 December 2026 at the brief's pace, from a clean clone of commit `a48cfeb`, on one laptop with one process of
+each kind (Node.js 24, MongoDB 6, Redis 7), batching off:
 
 | Measure | Result |
 |---|---|
 | Orders created, paid and `READY` within the 120 s window | 300, 300, 300; the last at 112.5 s |
 | Riders, slots per rider | 100, 2 |
 | Delivered, still waiting | 300, 0 |
-| Orders given to two riders | 0 |
-| Riders over capacity | 0 |
+| Orders given to two riders, riders over capacity | 0, 0 |
 | Slots left reserved, riders whose slots do not add up (server) | 0, 0 |
-| Offers, left to expire on purpose | 312, 12 |
-| Ready to first offer (server) | average 0.5 s, p95 1.0 s |
-| Ready to accepted (rider asks once a second) | average 2.5 s, p50 1.3 s, p95 2.2 s, max 61 s (ignored by two riders in a row) |
-| Requests, errors | 24,242 (127 per second), 0% |
+| Offers, left to expire on purpose | 309, 9 |
+| Ready to first offer (server) | average 0.5 s, p50 0.5 s, p95 1.0 s |
+| Ready to accepted (rider asks once a second) | average 2.2 s, p50 1.3 s, p95 2.0 s, max 62 s (ignored by two riders in a row) |
+| Dispatch job (server log) | waits p95 2 ms in the queue, runs p95 69 ms |
+| API answers | average 23 ms, p50 18 ms, p95 61 ms; creating an order p50 30 ms, p95 52 ms |
+| Requests, errors, timeouts | 19,626 (129 per second), 0, 0 |
+
+An earlier run of the same commit that day also delivered 300 of 300 without a safety violation, but 4 of 14,171
+requests failed and some answers took seconds. Windows logged 473 hardware errors (PCI Express) during that run and none
+in the run above, so the laptop is the likely cause; that is not proven. Its output is kept in
+`local-300-orders-disturbed.json`. The run with 200 orders and 100 riders before it delivered 200 of 200 with no
+errors, but one stall of 20 seconds.
 
 With `ENABLE_BATCHING=true` the same run on commit `24db1f8` also delivered 300 of 300, with 81 batched offers and
 no double assignments. Every order in the simulation goes to one address, so real numbers would be lower.
@@ -184,7 +230,7 @@ no double assignments. Every order in the simulation goes to one address, so rea
 The raw output is in [docs/results](./docs/results). The simulator also reads the server's own safety
 counters, so the result does not rest on what the simulated riders believe.
 
-An earlier build of the same day, with CPU limits:
+A build of 23 December, with CPU limits:
 
 | Where | CPU | Delivered | Double assignments, over capacity |
 |---|---|---|---|
@@ -192,8 +238,10 @@ An earlier build of the same day, with CPU limits:
 | Laptop container, 512 MB | 0.1 | Did not finish in 275 s | Not measured |
 | Live site, Render free plan | 0.1 | 146 of 300, many requests timed out | 0, 0 |
 
-The version before batching was run on the live free site with the full load too, on 23 December 2026 (simulator and
-server both on commit `5d1eca0`). **It did not pass:**
+#### Live results
+
+The full load was run on the live free site on 23 December 2026 (simulator and server both on commit `5d1eca0`).
+**It did not pass.** It was not repeated with later versions, whose dispatch path is the same:
 
 | Measure, live free plan, 300 orders and 100 riders | Result |
 |---|---|
@@ -212,24 +260,31 @@ With a lighter load of 40 orders in 42 seconds and 20 riders, an earlier build o
 
 A CPU profile shows why. At 119 requests per second the three processes were busy for 22% of one laptop core,
 spread over the database driver, Express and Node.js without one expensive part. The free plan has 10% of a core.
+Details are in [ARCHITECTURE.md](./ARCHITECTURE.md#deployment-and-capacity). Render's `0.5c-512mb` plan costs $7 a
+month (checked on 24 December 2026) and has the CPU that passed locally; it was not tried on Render.
 
 Under overload the rules held, but orders waited. The free plan is too small for this load. The app
 used about 150 MB of memory in the containers.
 
 ## AI usage log
 
-| Date | Tool | Task | Verification | Outcome |
+Claude Code (Anthropic) wrote nearly all of the code, tests and documents. Kiro AI made the first scaffold. Yash, the
+author, chose the problem, gave the requirements and audits, made the decisions named below, ran the deployment and
+accounts, and reviewed the main files: offers, orders, payments and rider location. The other files were tested but
+not reviewed line by line. Commits written with Claude Code say so.
+
+| Date | Asked for | What the AI made | Accepted, rejected or corrected | How it was tested |
 |---|---|---|---|---|
-| 21 Dec 2026 | Kiro AI | First scaffold, geospatial query, assignment transaction | See commit `foundation built` | Mostly replaced later |
-| 22 Dec 2026 | Claude Code | Dispatch retry, order lifecycle, tracking, demo site, deployment | Automated tests, browser and live checks | Pending author review |
-| 23 Dec 2026 | Claude Code | Load profiling, shared offer reads, token-check fix, free AI provider | Automated tests, CPU-capped containers, live questions | Pending author review |
-| 23 Dec 2026 | Claude Code | Upgrade Mongoose, Zod, BullMQ and Vitest; `npm audit` went from 17 to 0 findings | Automated tests, 200-order simulation | Pending author review |
-| 23 Dec 2026 | Claude Code | Hardening: required keys, role tests, Redis outage, AI claim checks, audit trail, limits, metrics | Automated tests, a real Redis outage, 300-order simulation | Pending author review |
-| 23 Dec 2026 | Claude Code | Reliability: offline riders, server-clock presence, tracking recovery, AI facts, slot ledger, wake-up, CI | Failing test first for each defect, real Redis outage, 300-order simulation | Pending author review |
-| 23 Dec 2026 | Claude Code | Third audit: old and missing positions, strict 60-second rule on accept, assignment checks, demo cleanup, settings checks, simulator timing | Failing test first for each defect, 300-order simulation | Pending author review |
-| 23 Dec 2026 | Claude Code | Fourth audit: orders stranded after an hour, repeated GPS times, online check on accept, run-only simulator numbers, metrics | Failing test first for each defect, CPU profile, 300-order simulation | Pending author review |
-| 23 Dec 2026 | Claude Code | Batching two orders on one route | Tests for each condition and for parallel dispatch, 300-order simulation | Pending author review |
-| 22 Dec 2026 | Claude Code | Rebuild to the official brief: payments, offers, SSE, AI support, OpenAPI, simulator, docs | Automated tests, simulation, browser check | Pending author review |
+| 21 to 22 Dec | First scaffold (Kiro AI, before Claude Code) | Project structure, geospatial query, assignment transaction | Mostly replaced later. Its environment variable names did not match the code, and its test tokens were refused by the API | Commit `c98999a`, then the tests that replaced it |
+| 22 Dec | Follow the official brief | Payments webhook, 30-second offers, SSE tracking, AI support, OpenAPI, evaluation hook, simulator, demo site | Accepted. An earlier guessed specification was thrown away for the official one | Integration and race tests, simulation, browser |
+| 23 Dec | Make it work on the free plan | One shared read of open offers, a cheaper token check, the daily AI limit | Accepted. The author decided against a paid plan, so the full live load still fails | CPU profiles, containers limited to 0.5 and 0.1 CPU |
+| 23 Dec | AI answers that never invent a status | A first version let the AI write and searched its text for false claims | **Rejected**: a false sentence about a rider's position passed. Now the AI only picks facts and the server writes | A stand-in provider in the tests, live questions |
+| 23 Dec | Audits for bugs and missing cases | About 25 fixes, among them: a seed script that deleted data, orders forgotten after an hour, old positions that brought riders back online, slots that could leak | Accepted. Claude Code first let a silent rider still accept an offer; the author asked for the strict 60-second rule | A failing test first for most fixes, a real Redis outage |
+| 23 Dec | Bonus: two orders on one route | Batching, asking a rider up to 500 m farther than the nearest | Built and tested, then **switched off by the author**, because the brief asks for the nearest rider | Tests with it on and off, simulation |
+| 24 Dec | Delay reasons for operations, settings, documents | The breakdown on the operations page, the settings report, this log | Accepted. The author decided that the totals are public like the rest of that page | Tests, simulation, live check |
+
+One mistake is visible in the history: Claude Code pushed `449a474` with a failing test and fixed the test in the next
+commit.
 
 ## Known limitations
 

@@ -1,7 +1,7 @@
 # Requirements and status
 
 Source: the Tomato Live brief on the India AI Open dashboard (Round 2, Backend, Build).
-Status as of 23 December 2026. "Done" means implemented and
+Status as of 24 December 2026. "Done" means implemented and
 covered by an automated test.
 
 ## Required routes
@@ -30,7 +30,7 @@ covered by an automated test.
 | M4 Dispatch, 30 s offers | 20 | Done | |
 | M5 Live tracking, ETA | 15 | Done | |
 | M6 Payment webhook | 10 | Done | |
-| M7 AI support, delay reasons | 10 | Done | |
+| M7 AI support, delay reasons | 10 | Done | Counts per reason for operations: `/ops.html`, `GET /api/ops/metrics` |
 | Bonus: rate limiting | | Done | |
 | Bonus: batching two orders on one route | | Built, switched off | On with `ENABLE_BATCHING=true`; off so that the nearest rider is always asked first. Surge-aware assignment is not implemented |
 | Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |

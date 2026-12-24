@@ -1,6 +1,7 @@
 {
+  "runId": "db785eee-23ed-48be-8925-dbc3ae9708ae",
   "target": "http://localhost:4998",
-  "at": "2026-12-23T11:54:37.139Z",
+  "at": "2026-12-24T10:06:41.605Z",
   "simulator": {
     "node": "v24.18.0",
     "cpu": "AMD Ryzen 7 7435HS",
@@ -9,7 +10,7 @@
     "seed": 1
   },
   "commit": {
-    "simulator": "049c4ed",
+    "simulator": "a48cfeb",
     "dirty": false,
     "server": null
   },
@@ -33,13 +34,18 @@
   "ordersAcceptedByRider": 300,
   "ordersOfOthersAccepted": 0,
   "riders": 100,
-  "totalSeconds": 184,
+  "totalSeconds": 145,
   "delivered": 300,
   "deliveredButAnswerLost": 0,
   "notDelivered": 0,
   "undeliveredByStatus": {},
-  "offers": 312,
-  "offersLeftToExpire": 12,
+  "ordersStillWaiting": 0,
+  "dispatchOutcomes": {
+    "OFFERED": 309,
+    "OFFER_EXPIRED": 9
+  },
+  "offers": 309,
+  "offersLeftToExpire": 9,
   "batchedOffers": 0,
   "doubleAssignments": 0,
   "capacityViolations": 0,
@@ -66,22 +72,90 @@
       "slots_reserved": 0
     }
   },
-  "requests": 24242,
-  "requestsPerSecond": 127,
+  "requests": 19626,
+  "requestsPerSecond": 129,
+  "timeouts": 0,
   "errorRatePercent": 0,
   "readyToFirstOfferMs": {
     "samples": 300,
-    "average": 530,
-    "p50": 522,
-    "p95": 975,
-    "max": 1031
+    "average": 523,
+    "p50": 531,
+    "p95": 960,
+    "max": 1024
   },
   "readyToAcceptedMs": {
     "samples": 300,
-    "average": 2472,
-    "p50": 1262,
-    "p95": 2165,
-    "max": 61272
+    "average": 2179,
+    "p50": 1292,
+    "p95": 2043,
+    "max": 62227
+  },
+  "latencyMs": {
+    "all": {
+      "samples": 18826,
+      "average": 23,
+      "p50": 18,
+      "p95": 61,
+      "max": 324
+    },
+    "byRoute": {
+      "POST /api/eval/actors": {
+        "samples": 1,
+        "average": 171,
+        "p50": 171,
+        "p95": 171,
+        "max": 171
+      },
+      "GET /health/live": {
+        "samples": 1,
+        "average": 6,
+        "p50": 6,
+        "p95": 6,
+        "max": 6
+      },
+      "POST /api/riders/:id/location": {
+        "samples": 2800,
+        "average": 54,
+        "p50": 46,
+        "p95": 104,
+        "max": 324
+      },
+      "GET /api/riders/:id/offers": {
+        "samples": 13924,
+        "average": 16,
+        "p50": 16,
+        "p95": 34,
+        "max": 93
+      },
+      "POST /api/orders": {
+        "samples": 300,
+        "average": 33,
+        "p50": 30,
+        "p95": 52,
+        "max": 231
+      },
+      "POST /api/payments/webhook": {
+        "samples": 300,
+        "average": 23,
+        "p50": 22,
+        "p95": 37,
+        "max": 85
+      },
+      "POST /api/orders/:id/status": {
+        "samples": 900,
+        "average": 28,
+        "p50": 28,
+        "p95": 44,
+        "max": 274
+      },
+      "POST /api/riders/:id/offers/:id/accept": {
+        "samples": 600,
+        "average": 32,
+        "p50": 30,
+        "p95": 59,
+        "max": 90
+      }
+    }
   },
   "unexpectedResponses": {}
 }

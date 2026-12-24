@@ -1,5 +1,5 @@
 # Render Blueprint: https://render.com/docs/blueprint-spec
-# The free web plan sleeps after 15 idle minutes. Use "starter" for an always-on link.
+# The free web plan sleeps after 15 idle minutes. "0.5c-512mb" stays awake.
 services:
   - type: web
     name: tomato-live-dispatch
