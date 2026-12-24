@@ -54,7 +54,7 @@ export const envSchema = z.object({
   RATE_LIMIT_AUTH_FAILURES: positive.default(300),
   RATE_LIMIT_WEBHOOK_FAILURES: positive.default(300),
   RATE_LIMIT_EVALUATION: positive.default(60),
-  RATE_LIMIT_SUPPORT: positive.max(65535).default(30),
+  RATE_LIMIT_SUPPORT: positive.default(30),
   RATE_LIMIT_LOCATION: positive.default(120),
   RATE_LIMIT_MAX_REQUESTS: positive.default(1200),
 }).refine((e) => e.DISPATCH_MAX_RADIUS_METERS >= e.DISPATCH_INITIAL_RADIUS_METERS, {

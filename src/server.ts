@@ -5,6 +5,7 @@ import { disconnectRedis } from './config/redis';
 import { trackingHub } from './modules/tracking/tracking.hub';
 import { logger } from './shared/logger';
 import { env } from './config/env';
+import { configReport } from './config/report';
 
 async function startServer() {
   try {
@@ -21,6 +22,8 @@ async function startServer() {
     httpServer.listen(env.PORT, () => {
       logger.info(`✅ API server running on port ${env.PORT}`);
       logger.info(`Environment: ${env.NODE_ENV}`);
+      const unusual = configReport(process.env).filter(({ state }) => state === 'MISSING' || state === 'MISMATCH');
+      if (unusual.length > 0) logger.warn('Settings that differ from what the brief needs', { settings: unusual });
       logger.info(`Health check: http://localhost:${env.PORT}/health/ready`);
     });
     

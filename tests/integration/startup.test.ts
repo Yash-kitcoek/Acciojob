@@ -1,3 +1,4 @@
+import { readFileSync } from 'fs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -5,6 +6,7 @@ import { seed, seedRefusal } from '../../scripts/seed';
 import { createApp } from '../../src/app';
 import { connectDatabase } from '../../src/config/database';
 import { env, envSchema } from '../../src/config/env';
+import { configReport } from '../../src/config/report';
 import { Order } from '../../src/modules/orders/order.model';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { clearDatabase, createOrder, createRider } from '../helpers';
@@ -44,6 +46,43 @@ describe('Settings', () => {
       for (const value of ['0', '-5', 'abc', '']) expect(problems({ [name]: value })).toEqual([name]);
     }
     expect(problems({ DISPATCH_INITIAL_RADIUS_METERS: '20000' })).toEqual(['DISPATCH_MAX_RADIUS_METERS']);
+  });
+});
+
+describe('Configuration report', () => {
+  const secrets = {
+    MONGODB_URI: 'mongodb://user:private-1@host/x',
+    REDIS_URL: 'redis://:private-2@host',
+    JWT_SECRET: 'private-3-that-is-at-least-32-characters',
+    PAYMENT_WEBHOOK_SECRET: 'private-4-webhook-secret',
+    SUPPORT_AI_API_KEY: 'private-5',
+  };
+  const report = (overrides: Record<string, string> = {}) => {
+    const raw = { ...secrets, ENABLE_EVAL_ACTORS: 'true', ...overrides };
+    return configReport(raw, envSchema.parse(raw));
+  };
+  const line = (name: string, overrides = {}) => report(overrides).find((l) => l.name === name);
+
+  it('never contains a secret', () => {
+    expect(JSON.stringify(report())).not.toContain('private');
+    expect(report().filter((l) => l.note?.startsWith('secret')).map((l) => l.name).sort()).toEqual(Object.keys(secrets).sort());
+  });
+
+  it('reports what is missing or differs from the brief', () => {
+    expect(report().filter((l) => ['MISSING', 'MISMATCH'].includes(l.state))).toEqual([]);
+    expect(line('SUPPORT_AI_API_KEY', { SUPPORT_AI_API_KEY: '' })!.state).toBe('MISSING');
+    for (const wrong of [{ ENABLE_BATCHING: 'true' }, { ENABLE_EVAL_ACTORS: 'false' }, { OFFER_TTL_SECONDS: '45' }, { LOCATION_TTL_SECONDS: '90' }]) {
+      const [name] = Object.keys(wrong);
+      expect(line(name, wrong)!.state).toBe('MISMATCH');
+    }
+  });
+
+  it('matches render.yaml, where "false" switches batching off', () => {
+    const yaml = readFileSync('render.yaml', 'utf8');
+    const values = Object.fromEntries([...yaml.matchAll(/- key: (\w+)\r?\n\s+value: "?([^"\s]+)/g)].map((m) => [m[1], m[2]]));
+    expect(values).toMatchObject({ ENABLE_BATCHING: 'false', ENABLE_EVAL_ACTORS: 'true', LOCATION_TTL_SECONDS: '60', OFFER_TTL_SECONDS: '30' });
+    expect(report(values).filter((l) => l.state === 'MISMATCH')).toEqual([]);
+    expect(envSchema.safeParse({ ...secrets, ENABLE_BATCHING: 'no' }).success).toBe(false);
   });
 });
 

@@ -23,6 +23,7 @@
     "simulate": "tsx scripts/simulate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:indexes": "tsx scripts/create-indexes.ts",
+    "check-config": "tsx scripts/check-config.ts",
     "generate-tokens": "tsx scripts/generate-test-tokens.ts"
   },
   "keywords": [

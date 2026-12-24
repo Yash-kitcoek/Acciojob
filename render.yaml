@@ -19,6 +19,13 @@ services:
         value: "true"
       - key: ENABLE_EVAL_ACTORS
         value: "true"
+      # Required by the brief. They equal the defaults and are written out so nobody has to look them up
+      - key: LOCATION_TTL_SECONDS
+        value: "60"
+      - key: OFFER_TTL_SECONDS
+        value: "30"
+      - key: ENABLE_BATCHING
+        value: "false" # The nearest eligible rider is always asked first
       - key: PAYMENT_WEBHOOK_SECRET
         sync: false # Entered in the dashboard
       - key: SUPPORT_AI_API_KEY
