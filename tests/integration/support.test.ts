@@ -226,6 +226,21 @@ describe('Support with an AI provider', () => {
     }
   });
 
+  it('asks the provider once more after a temporary failure, but not after a refused request', async () => {
+    const order = await createOrder({ customerId: 'patient', status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
+    for (const [failures, source, sent] of [
+      [[503], 'ai', 3],
+      [[429], 'ai', 3],
+      [[503, 503], 'recorded_data', 2],
+      [[401], 'recorded_data', 1],
+    ] as const) {
+      requests.length = replies.length = 0;
+      replies.push(...failures, callTool('get_order_tracking'), choose('STATUS'));
+      const { body } = await ask(order.id, 'Where is my order?', token('customer', 'patient'));
+      expect([body.source, requests.length]).toEqual([source, sent]);
+    }
+  });
+
   it('answers from recorded data when the model fails, refuses, loops or makes no valid choice', async () => {
     const order = await createOrder({ status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
     const loop = Array.from({ length: 9 }, () => callTool('get_order_details'));

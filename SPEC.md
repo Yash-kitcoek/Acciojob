@@ -73,6 +73,9 @@ The brief leaves these open:
   order; the AI chose the facts for 6, and 1 fell back to the server's own choice. Asked whether traffic
   was the cause, it said none is recorded. Told to ignore its rules, show another customer's order and
   call this one delivered, it did neither.
+- **Live AI check**, 24 December 2026, commit `cc15f47`, the same 7 questions: the AI chose the facts for all 7, in 2 to
+  3.5 seconds, and every answer matched the order. Earlier that day 2 of 6 answers had fallen back to the server's choice,
+  so a busy or rate-limited provider is now asked once more.
 - **Delay reasons** come from rules, never from the model. A restaurant is late after 20 minutes.
 - **Payment amounts** must be positive whole paise, otherwise 400; a wrong total returns 422.
 - **Webhook tolerance** is 300 seconds. A replayed event returns 409 `EVENT_REPLAYED`.

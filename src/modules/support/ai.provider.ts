@@ -1,3 +1,4 @@
+import { setTimeout } from 'timers/promises';
 import { z } from 'zod';
 import { env } from '../../config/env';
 import { Fact, FACTS } from './facts';
@@ -46,28 +47,35 @@ export async function askModel(question: string, tools: SupportTool[]): Promise<
   ];
   
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    const response = await fetch(`${env.SUPPORT_AI_BASE_URL}/chat/completions`, {
-      method: 'POST',
-      signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${env.SUPPORT_AI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: env.SUPPORT_AI_MODEL,
-        reasoning_effort: 'low',
-        messages,
-        tool_choice:
-          turn < MAX_TURNS - 1 ? 'required' : { type: 'function', function: { name: CHOOSE.name } },
-        tools: [
-          ...tools.map(({ name, description }) => ({
-            type: 'function',
-            function: { name, description, parameters: { type: 'object', properties: {} } },
-          })),
-          { type: 'function', function: CHOOSE },
-        ],
-      }),
-    });
+    const send = () =>
+      fetch(`${env.SUPPORT_AI_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${env.SUPPORT_AI_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model: env.SUPPORT_AI_MODEL,
+          reasoning_effort: 'low',
+          messages,
+          tool_choice:
+            turn < MAX_TURNS - 1 ? 'required' : { type: 'function', function: { name: CHOOSE.name } },
+          tools: [
+            ...tools.map(({ name, description }) => ({
+              type: 'function',
+              function: { name, description, parameters: { type: 'object', properties: {} } },
+            })),
+            { type: 'function', function: CHOOSE },
+          ],
+        }),
+      });
+    let response = await send();
+    // Busy or rate limited is often over in a moment. Once only, within the same time limit
+    if (response.status === 429 || response.status >= 500) {
+      await setTimeout(1000, undefined, { signal });
+      response = await send();
+    }
     if (!response.ok) {
       throw new Error(`AI provider answered ${response.status}: ${(await response.text()).slice(0, 200)}`);
     }
