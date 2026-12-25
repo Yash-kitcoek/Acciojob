@@ -33,7 +33,7 @@ covered by an automated test.
 | M7 AI support, delay reasons | 10 | Done | Counts per reason for operations: `/ops.html`, `GET /api/ops/metrics` |
 | Bonus: rate limiting | | Done | |
 | Bonus: batching two orders on one route | | Built, switched off | `ENABLE_BATCHING=false` in the evaluation configuration, so that the nearest rider is always asked first. Surge-aware assignment is not implemented |
-| Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |
+| Engineering | 10 | Done | The 300-order scenario passes locally, also with 0.5 CPU, and fails on the live free plan; the paid plan is not verified, see README |
 
 ## Simulation
 

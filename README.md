@@ -67,7 +67,7 @@ TypeScript, Node.js 22, Express, MongoDB (replica set), Redis with BullMQ, Zod, 
 | Rate limits (bonus) | Implemented and tested |
 | Rider offer notifications (SSE) | Implemented and tested |
 | Operations page and metrics: delay reasons, dispatch times, a check that every reserved slot adds up | Implemented and tested |
-| Full 300-order load on the live site | Partly: works with 0.5 CPU, not on the free plan's 0.1 |
+| Full 300-order load | Passed locally, also with 0.5 CPU. Failed on the live free plan, see [Live Render benchmark](#live-render-benchmark) |
 | Batching two orders on one route to one rider (bonus) | Optional route-batching implementation is retained in the repository but disabled in the evaluation configuration. The submitted dispatch configuration prioritises strict nearest-eligible-rider selection. Mandatory dispatch correctness takes priority over optional route optimisation |
 | Surge-aware assignment (bonus) | Not implemented |
 
@@ -186,7 +186,7 @@ creates admin tokens. Deployment is described in [DEPLOY_NOW.md](./DEPLOY_NOW.md
 npm test
 ```
 
-Last full run, 24 December 2026, against MongoDB 6 and Redis 7 in Docker: **168 of 168 passed** in 32
+Last full run, 25 December 2026, from a clean clone against MongoDB 6 and Redis 7 in Docker: **170 of 170 passed** in 46
 seconds. `npm run lint` and `npm run typecheck` also pass, with warnings treated as errors.
 
 They cover 100 workers dispatching one order, 50 accepts of one offer, accept and expiry at the same
@@ -204,46 +204,55 @@ for secrets with Gitleaks.
 from the outside that nothing is assigned twice. Riders accept every offer twice at once and ignore
 about 3% of offers. For the simulator the brief suggests, run it with `200 100`.
 
-#### Local results
+| Environment | Orders | Riders | Result |
+|---|---:|---:|---|
+| Laptop, no CPU limit | 300 | 100 | **Passed**, 25 December 2026, commit `960bcd4` |
+| Laptop, no CPU limit | 200 | 100 | **Passed**, 25 December 2026, commit `960bcd4` |
+| Laptop container, 0.5 CPU, 512 MB | 300 | 100 | **Passed**, 25 December 2026, commit `960bcd4` |
+| Render free plan, 0.1 CPU | 300 | 100 | **Failed**, 23 December 2026, commit `5d1eca0`; not repeated since |
+| Render paid plan, 0.5 CPU | 300 | 100 | **Not verified** |
 
-Run on 24 December 2026 at the brief's pace, from a clean clone of commit `a48cfeb`, on one laptop with one process of
-each kind (Node.js 24, MongoDB 6, Redis 7), batching off:
+Passed means: every order created, paid and `READY` inside the 120 seconds and later delivered, no request failed, and
+no safety check was broken. Local results say nothing certain about the live site.
 
-| Measure | Result |
-|---|---|
-| Orders created, paid and `READY` within the 120 s window | 300, 300, 300; the last at 112.5 s |
-| Riders, slots per rider | 100, 2 |
-| Delivered, still waiting | 300, 0 |
-| Orders given to two riders, riders over capacity | 0, 0 |
-| Slots left reserved, riders whose slots do not add up (server) | 0, 0 |
-| Offers, left to expire on purpose | 309, 9 |
-| Ready to first offer (server) | average 0.5 s, p50 0.5 s, p95 1.0 s |
-| Ready to accepted (rider asks once a second) | average 2.2 s, p50 1.3 s, p95 2.0 s, max 62 s (ignored by two riders in a row) |
-| Dispatch job (server log) | waits p95 2 ms in the queue, runs p95 69 ms |
-| API answers | average 23 ms, p50 18 ms, p95 61 ms; creating an order p50 30 ms, p95 52 ms |
-| Requests, errors, timeouts | 19,626 (129 per second), 0, 0 |
+### Local benchmark
 
-An earlier run of the same commit that day also delivered 300 of 300 without a safety violation, but 4 of 14,171
-requests failed and some answers took seconds. Windows logged 473 hardware errors (PCI Express) during that run and none
-in the run above, so the laptop is the likely cause; that is not proven. Its output is kept in
-`local-300-orders-disturbed.json`. The run with 200 orders and 100 riders before it delivered 200 of 200 with no
-errors, but one stall of 20 seconds.
+One after another from a clean clone on one laptop (AMD Ryzen 7 7435HS, 16 threads, 16 GB; simulator on Node.js 24), with
+MongoDB 6.0.28 and Redis 7.4 in Docker and batching disabled. Later commits up to this text change only documents. In the
+container, the API, worker and publisher together had 0.5 CPU and ran on Node.js 22, as on Render; the databases and
+the simulator had no limit.
 
-With `ENABLE_BATCHING=true` the same run on commit `24db1f8` also delivered 300 of 300, with 81 batched offers and
-no double assignments. Every order in the simulation goes to one address, so real numbers would be lower.
-
-The raw output is in [docs/results](./docs/results). The simulator also reads the server's own safety
-counters, so the result does not rest on what the simulated riders believe.
-
-A build of 23 December, with CPU limits:
-
-| Where | CPU | Delivered | Double assignments, over capacity |
+| Measure | 300 orders | 200 orders | 300 orders, 0.5 CPU |
 |---|---|---|---|
-| Laptop container, 512 MB | 0.5 | 300 of 300, p95 2.3 s | 0, 0 |
-| Laptop container, 512 MB | 0.1 | Did not finish in 275 s | Not measured |
-| Live site, Render free plan | 0.1 | 146 of 300, many requests timed out | 0, 0 |
+| Riders, slots per rider | 100, 2 | 100, 2 | 100, 2 |
+| Created, paid, `READY` within 120 s | 300, 300, 300 | 200, 200, 200 | 300, 300, 300 |
+| Accepted, delivered, still waiting | 300, 300, 0 | 200, 200, 0 | 300, 300, 0 |
+| Orders with two riders, riders over capacity | 0, 0 | 0, 0 | 0, 0 |
+| Slots left reserved, slot mismatches (server) | 0, 0 | 0, 0 | 0, 0 |
+| Offers, left to expire on purpose | 312, 12 | 205, 5 | 314, 14 |
+| Ready to first offer (server), p50, p95 | 0.5 s, 1.0 s | 0.5 s, 1.0 s | 0.5 s, 1.0 s |
+| Ready to accepted, p50, p95, max | 1.3 s, 2.2 s, 62 s | 1.3 s, 2.0 s, 32 s | 1.4 s, 2.6 s, 33 s |
+| Dispatch job (server log), p95 | waits 3 ms, runs 103 ms | Not measured | waits 34 ms, runs 292 ms |
+| API answers, p50, p95 | 17 ms, 47 ms | 18 ms, 43 ms | 19 ms, 106 ms |
+| Creating an order, p50, p95 | 30 ms, 54 ms | 27 ms, 37 ms | 33 ms, 253 ms |
+| Requests, per second | 20,178, 130 | 19,013, 125 | 20,470, 125 |
+| Errors, timeouts | 0, 0 | 0, 0 | 0, 0 |
 
-#### Live results
+The longest waits are orders whose riders ignored the offer for 30 seconds, once or twice in a row. Riders ask for
+offers once a second.
+
+To repeat it, start the app with `DEMO_MODE=true` and `ENABLE_EVAL_ACTORS=true`, then run
+`npm run simulate -- 300 100 120` with the same `PAYMENT_WEBHOOK_SECRET`. The raw output is in [docs/results](./docs/results).
+Everything in it is about the orders and riders of that run, except `wholeServer`, which holds the server's own safety counters.
+
+Not every earlier run was clean. One on 24 December (commit `a48cfeb`) delivered 300 of 300 without a safety violation, but 4 of
+14,171 requests failed and some answers took seconds. Windows logged 473 hardware errors (PCI Express) during
+that run and none during the runs above, so the laptop is the likely cause; that is not proven. Its output is `local-300-orders-disturbed.json`.
+
+With `ENABLE_BATCHING=true`, a run on commit `24db1f8` also delivered 300 of 300, with 81 batched offers and no double
+assignments. Every order in the simulation goes to one address, so real numbers would be lower.
+
+### Live Render benchmark
 
 The full load was run on the live free site on 23 December 2026 (simulator and server both on commit `5d1eca0`).
 **It did not pass.** It was not repeated with later versions, whose dispatch path is the same:
@@ -263,13 +272,21 @@ run the riders also accepted 38 orders of earlier runs, which had been waiting w
 With a lighter load of 40 orders in 42 seconds and 20 riders, an earlier build of the same day delivered
 40 of 40 there without errors: p50 2.9 s, p95 4.0 s, no slot mismatches.
 
-A CPU profile shows why. At 119 requests per second the three processes were busy for 22% of one laptop core,
-spread over the database driver, Express and Node.js without one expensive part. The free plan has 10% of a core.
-Details are in [ARCHITECTURE.md](./ARCHITECTURE.md#deployment-and-capacity). Render's `0.5c-512mb` plan costs $7 a
-month (checked on 24 December 2026) and has the CPU that passed locally; it was not tried on Render.
+### Unverified deployment configurations
 
-Under overload the rules held, but orders waited. The free plan is too small for this load. The app
-used about 150 MB of memory in the containers.
+- **Render's paid `0.5c-512mb` plan**, $7 a month (checked on 24 December 2026), was never tried. The local container had the same
+  CPU limit, but a faster processor and databases on the same machine. It suggests the plan is enough; it does not prove it.
+- **The current version under full load on the live site** was not tested. The numbers above are from 23 December.
+
+### Known performance limitations
+
+- The free plan is too small for the full load. The rules held under overload, but orders waited. A laptop container
+  with the same 0.1 CPU did not finish within 275 s either (23 December).
+- A CPU profile shows why. At 119 requests per second the three processes were busy for 22% of one laptop core, spread over
+  the database driver, Express and Node.js without one expensive part. The free plan has 10% of a core. Details are in
+  [ARCHITECTURE.md](./ARCHITECTURE.md#deployment-and-capacity).
+- The simulation is a two-minute burst, not a sustained 50,000-order day.
+- Memory was not a limit: at most about 180 MB of 512 MB in the container.
 
 ## AI usage log
 
@@ -300,8 +317,7 @@ commit.
 - Item prices come from the request, because the brief defines no menu.
 - Support answers are fixed English sentences chosen by the AI, so they are never wrong about the order but less conversational, and a question in Hindi is answered in English.
 - A phone whose clock is over 60 seconds slow counts as offline, unless it sends no timestamp. The server cannot tell it from an old position.
-- The live site on the free plan cannot handle 100 riders asking for offers every second; 0.5 CPU can.
-- The simulation is a short burst, not a sustained 50,000-order day.
+- The live site on the free plan cannot handle the full load, see [Known performance limitations](#known-performance-limitations).
 - There is no login; tokens come from the evaluation hook, the demo site or the token script.
 
 ## Author
