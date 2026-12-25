@@ -70,7 +70,7 @@ async function refresh() {
     const updated = new Date(m.generated_at).toLocaleTimeString('en-GB');
     document.getElementById('delays-note').textContent = `${delayed
       ? `${delayed} of ${day.unfinished_orders} unfinished orders from the last 24 hours are delayed.`
-      : `No delayed orders among ${day.unfinished_orders} unfinished ones from the last 24 hours.`} Updated ${updated}.`;
+      : `No delayed orders among ${day.unfinished_orders} unfinished ones from the last 24 hours.`} At most the newest 2,000 are checked. Updated ${updated}.`;
     state.textContent = `Updated ${updated}. Refreshes every 10 seconds.`;
   } catch (error) {
     state.textContent = `Could not load metrics: ${error.message}. Trying again.`;

@@ -33,6 +33,10 @@ TypeScript, Node.js 22, Express, MongoDB (replica set), Redis with BullMQ, Zod, 
 - **Roles**: customer, restaurant, rider and admin, from a signed JWT. Each sees and changes only its own orders.
 - **Order**: `PLACED` > `ACCEPTED` (verified payment only) > `READY` > `PICKED_UP` > `DELIVERED`. Customers may cancel
   before `READY`, restaurants before pickup. Any other move returns 409.
+- **Idempotency**: `Idempotency-Key` is required. The key and the order are saved in one transaction, so a repeated request
+  returns the first order; the same key with another body returns 409.
+- **Payment**: the webhook checks an HMAC-SHA256 over the exact bytes received and a timestamp at most 5 minutes old. Each event
+  id counts once, and the amount must match the order.
 - **Who gets the offer**: the nearest rider within 3 km (growing to 10 km) who is online, sent a position less than 60
   seconds old, has a free slot and was not asked before. The reservation checks all of this again in its transaction.
 - **30 seconds**: after that an accept returns 409, the slot is freed and the next rider is asked. The deadline is in the
@@ -42,7 +46,8 @@ TypeScript, Node.js 22, Express, MongoDB (replica set), Redis with BullMQ, Zod, 
 - **Tracking**: Server-Sent Events carry the complete state after every change. The ETA is straight-line distance at
   20 km/h plus 3 minutes.
 - **AI support**: the AI looks up the order with four read-only tools and picks facts; the server writes the sentences. It
-  cannot invent a status. Without a provider, answers come from the same records.
+  cannot invent a status. Without a provider, answers come from the same records. The workflow has two stages of one
+  request each, and each may retry once after a 5xx, so a question costs two provider requests normally and four at most.
 - **Delay reasons**: fixed rules over recorded data. [/ops.html](https://tomato-live-dispatch.onrender.com/ops.html)
   shows how many unfinished orders each reason holds up.
 
@@ -63,7 +68,7 @@ TypeScript, Node.js 22, Express, MongoDB (replica set), Redis with BullMQ, Zod, 
 | Rider offer notifications (SSE) | Implemented and tested |
 | Operations page and metrics: delay reasons, dispatch times, a check that every reserved slot adds up | Implemented and tested |
 | Full 300-order load on the live site | Partly: works with 0.5 CPU, not on the free plan's 0.1 |
-| Batching two orders on one route to one rider (bonus) | Implemented and tested, off by default: the nearest rider comes first |
+| Batching two orders on one route to one rider (bonus) | Optional route-batching implementation is retained in the repository but disabled in the evaluation configuration. The submitted dispatch configuration prioritises strict nearest-eligible-rider selection. Mandatory dispatch correctness takes priority over optional route optimisation |
 | Surge-aware assignment (bonus) | Not implemented |
 
 ## API
@@ -282,6 +287,7 @@ not reviewed line by line. Commits written with Claude Code say so.
 | 23 Dec | Audits for bugs and missing cases | About 25 fixes, among them: a seed script that deleted data, orders forgotten after an hour, old positions that brought riders back online, slots that could leak | Accepted. Claude Code first let a silent rider still accept an offer; the author asked for the strict 60-second rule | A failing test first for most fixes, a real Redis outage |
 | 23 Dec | Bonus: two orders on one route | Batching, asking a rider up to 500 m farther than the nearest | Built and tested, then **switched off by the author**, because the brief asks for the nearest rider | Tests with it on and off, simulation |
 | 24 Dec | Delay reasons for operations, settings, documents | The breakdown on the operations page, the settings report, this log | Accepted. The author decided that the totals are public like the rest of that page | Tests, simulation, live check |
+| 24 to 25 Dec | AI answers fell back on the live site; a last review of code and documents | At most two AI stages, one retry after a 5xx, more tests, corrected documents | The first fix, also retrying after a 429, was **replaced** the same day: a live burst showed that the limit lasts longer than the retry. The review asked to fix the API document's `timestamp`, which was already optional; it only got a test | Failing tests first, live questions before and after |
 
 One mistake is visible in the history: Claude Code pushed `449a474` with a failing test and fixed the test in the next
 commit.

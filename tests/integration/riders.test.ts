@@ -261,7 +261,9 @@ describe('Rider location', () => {
       post(`/api/riders/${rider.id}/location`, auth, body);
     const at = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
 
-    expect((await ping({ lat: 91, lng: 73 })).status).toBe(400);
+    for (const invalid of [{ lat: 91, lng: 73 }, { lat: 18, lng: 181 }, { lat: 18 }, { lng: 73 }]) {
+      expect((await ping(invalid)).status).toBe(400);
+    }
     expect((await ping({ lat: 18, lng: 73, timestamp: 'yesterday' })).status).toBe(400);
     expect((await ping({ lat: 18, lng: 73, timestamp: at(60000) })).status).toBe(400);
     expect((await ping({ lat: 18, lng: 73 }, as('other'))).status).toBe(403);
@@ -272,5 +274,7 @@ describe('Rider location', () => {
     const old = Math.floor(Date.now() / 1000) - 60;
     expect((await ping({ lat: 10, lng: 70, timestamp: old })).body.accepted).toBe(false);
     expect([...(await Rider.findById(rider.id))!.location!.coordinates]).toEqual([73.9, 18.6]);
+    // Without a timestamp the server's time counts
+    expect((await ping({ lat: 18.7, lng: 73.8 })).body.accepted).toBe(true);
   });
 });

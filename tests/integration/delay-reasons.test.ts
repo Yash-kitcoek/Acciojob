@@ -116,7 +116,7 @@ describe('Delay reasons on the operations page', () => {
       ['Unknown / insufficient data', '0 (0%)'],
       ['SOMETHING_NEW', '0 (0%)'],
     ]);
-    expect(page.note).toMatch(/^50 of 81 unfinished orders from the last 24 hours are delayed\. Updated \d\d:\d\d:\d\d\.$/);
+    expect(page.note).toMatch(/^50 of 81 unfinished orders from the last 24 hours are delayed\. At most the newest 2,000 are checked\. Updated \d\d:\d\d:\d\d\.$/);
   });
 
   it('says so when nothing is delayed', async () => {

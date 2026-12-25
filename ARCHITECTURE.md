@@ -95,12 +95,20 @@ sequenceDiagram
 ```
 
 **Who gets the offer.** The nearest rider to the restaurant who is online, was seen in the last 60
-seconds, has a free slot and has not had this order before. The search starts at 3 km and doubles on
-each retry up to 10 km. The reservation repeats these conditions inside the transaction, because the
-rider may have changed since the search.
+seconds, has a free slot and has not had this order before. One MongoDB `$geoNear` query over the `2dsphere` index
+applies these conditions and sorts by distance, so a rider without a position is never found. The search starts at
+3 km and doubles on each retry up to 10 km. A rider who already carries an order gets no preference.
 
-**Two orders on one route (off by default).** The brief asks for the nearest available rider, so that is what
-dispatch does. With `ENABLE_BATCHING=true` there is one exception: before asking the nearest rider, it looks for one who already collects an
+The search only proposes a rider. The database decides: the reservation repeats the conditions and takes the slot in one
+conditional update inside the transaction, because the rider may have changed since the search. If it fails, the next
+nearest is tried.
+
+**Two orders on one route (disabled in the submitted configuration).** Batching was evaluated because one trip for two
+orders saves riders. It is disabled (`ENABLE_BATCHING=false` in `render.yaml` and by default) because it may ask a
+farther rider first, while the brief requires the nearest available one. The setting is compared with the word
+`true`, so the text `false` can never switch it on, and any other word stops the app at startup.
+
+The code is kept. With `ENABLE_BATCHING=true`, before asking the nearest rider, it would look for one who already collects an
 order for the same trip (`batching.ts`). That rider is asked first when all of these hold:
 
 - They have exactly one unfinished order, from the same restaurant, and have not picked it up yet.
@@ -273,8 +281,10 @@ same 404. The model then looks things up with four read-only tools:
   sentences from the database (`facts.ts`). So the model can pick an unhelpful fact, but it cannot invent a
   status, place, time or cause.
 - For the brief's two questions the server always includes the facts they need, whatever was chosen.
-- A question costs at most two calls to the provider, lookups and then the choice, because free plans allow few calls
-  a minute. A 5xx is tried once more after a second, a 429 is not, because the limit lasts longer than that.
+- The support workflow has two logical AI stages, the lookups and then the choice, because free plans allow few requests a
+  minute. Each stage may retry once, a second later, after a retryable HTTP 5xx failure. HTTP 429 responses are not
+  retried, because that limit lasts longer than a second, and neither is any other error. Consequently, the workflow
+  makes two provider HTTP requests normally and up to four in the worst case, all within one time limit of 25 seconds.
 - A failure, timeout, refusal or invalid choice makes the server choose the facts itself. The answer is
   then marked `recorded_data`.
 - The response lists the facts, the tools used, the delay reason, its evidence and a confidence.

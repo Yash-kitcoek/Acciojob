@@ -1,12 +1,13 @@
 import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/app';
 import { env } from '../../src/config/env';
 import { classifyDelay, DelayFacts } from '../../src/modules/support/delay';
 import { Rider } from '../../src/modules/riders/rider.model';
 import { withinDailyLimit } from '../../src/modules/support/ai-usage.model';
+import { logger } from '../../src/shared/logger';
 import { DispatchStatus, OrderStatus } from '../../src/shared/types';
 import { clearDatabase, createOrder, createRider, dispatchAndAccept, token } from '../helpers';
 
@@ -71,6 +72,7 @@ describe('Support with an AI provider', () => {
   }
   const requests: Sent[] = [];
   const replies: (object | number)[] = [];
+  const SILENT = 0; // the provider never answers
   const reply = (message: object, finish_reason: string) => ({ choices: [{ message, finish_reason }] });
   const callTool = (name: string, args = {}) =>
     reply(
@@ -97,6 +99,7 @@ describe('Support with an AI provider', () => {
       req.on('end', () => {
         requests.push(JSON.parse(body));
         const next = replies.shift() ?? 400;
+        if (next === SILENT) return;
         res.writeHead(typeof next === 'number' ? next : 200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(typeof next === 'number' ? { error: { message: 'x' } } : next));
       });
@@ -111,6 +114,7 @@ describe('Support with an AI provider', () => {
   });
   afterAll(() => {
     env.SUPPORT_AI_API_KEY = '';
+    server.closeAllConnections();
     server.close();
   });
 
@@ -225,19 +229,42 @@ describe('Support with an AI provider', () => {
     }
   });
 
-  it('asks the provider once more after a temporary failure, but not when refused or over the rate limit', async () => {
+  it('makes two calls, and up to four when both rounds get a 5xx first, but never repeats another error', async () => {
     const order = await createOrder({ customerId: 'patient', status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
-    for (const [failures, source, sent] of [
-      [[503], 'ai', 3],
-      [[503, 503], 'recorded_data', 2],
-      [[429], 'recorded_data', 1],
-      [[401], 'recorded_data', 1],
-    ] as const) {
+    const [look, pick] = [callTool('get_order_tracking'), choose('STATUS')];
+    for (const [answers, source, sent] of [
+      [[look, pick], 'ai', 2],
+      [[503, look, pick], 'ai', 3],
+      [[look, 500, pick], 'ai', 3],
+      [[503, look, 503, pick], 'ai', 4],
+      [[503, 503, look, pick], 'recorded_data', 2],
+      [[look, 503, 503, pick], 'recorded_data', 3],
+      [[429, look, pick], 'recorded_data', 1],
+      [[look, 429, pick], 'recorded_data', 2],
+      [[401, look, pick], 'recorded_data', 1],
+      [[{ unexpected: true }, look, pick], 'recorded_data', 1],
+    ] as [(object | number)[], string, number][]) {
       requests.length = replies.length = 0;
-      replies.push(...failures, callTool('get_order_tracking'), choose('STATUS'));
-      const { body } = await ask(order.id, 'Where is my order?', token('customer', 'patient'));
-      expect([body.source, requests.length]).toEqual([source, sent]);
+      replies.push(...answers);
+      const { status, body } = await ask(order.id, 'Where is my order?', token('customer', 'patient'));
+      expect([status, body.source, requests.length]).toEqual([200, source, sent]);
+      expect(body.answer).toContain('The restaurant has your order and is preparing it.');
     }
+  }, 20000);
+
+  it('answers from recorded data when the provider is silent, and never shows or logs the key', async () => {
+    const order = await createOrder({ customerId: 'patient', status: 'ACCEPTED', acceptedAt: minutesAgo(2) });
+    const warned = vi.spyOn(logger, 'warn');
+    const limit = env.SUPPORT_AI_TIMEOUT_SECONDS;
+    env.SUPPORT_AI_TIMEOUT_SECONDS = 0.2;
+    replies.push(SILENT);
+    const { status, body } = await ask(order.id, 'Where is my order?', token('customer', 'patient'));
+    env.SUPPORT_AI_TIMEOUT_SECONDS = limit;
+    expect([status, body.source, requests.length]).toEqual([200, 'recorded_data', 1]);
+    expect(body.answer).toBe('The restaurant has your order and is preparing it. There is no arrival estimate right now.');
+    expect(warned).toHaveBeenCalledOnce();
+    expect(JSON.stringify([body, warned.mock.calls])).not.toContain('test-key');
+    warned.mockRestore();
   });
 
   it('answers from recorded data when the model fails, refuses, loops or makes no valid choice', async () => {

@@ -1,7 +1,7 @@
 # Requirements and status
 
 Source: the Tomato Live brief on the India AI Open dashboard (Round 2, Backend, Build).
-Status as of 24 December 2026. "Done" means implemented and
+Status as of 25 December 2026. "Done" means implemented and
 covered by an automated test.
 
 ## Required routes
@@ -32,7 +32,7 @@ covered by an automated test.
 | M6 Payment webhook | 10 | Done | |
 | M7 AI support, delay reasons | 10 | Done | Counts per reason for operations: `/ops.html`, `GET /api/ops/metrics` |
 | Bonus: rate limiting | | Done | |
-| Bonus: batching two orders on one route | | Built, switched off | On with `ENABLE_BATCHING=true`; off so that the nearest rider is always asked first. Surge-aware assignment is not implemented |
+| Bonus: batching two orders on one route | | Built, switched off | `ENABLE_BATCHING=false` in the evaluation configuration, so that the nearest rider is always asked first. Surge-aware assignment is not implemented |
 | Engineering | 10 | Done | The live site needs a plan with 0.5 CPU for the 300-order scenario, see README |
 
 ## Simulation
@@ -76,7 +76,8 @@ The brief leaves these open:
 - **Live AI check**, 24 December 2026, commit `cc15f47`, the same 7 questions: the AI chose the facts for all 7, in 2 to
   3.5 seconds, and every answer matched the order. Earlier that day 2 of 6 answers had fallen back to the server's choice,
   so a provider that answers 5xx is now asked once more. A burst of questions showed the free plan's limit per minute, so a
-  question now costs at most two calls instead of three.
+  question now has at most two stages instead of three. Each stage may retry once after a 5xx and never after a 429, so it
+  makes two provider requests normally and up to four in the worst case.
 - **Delay reasons** come from rules, never from the model. A restaurant is late after 20 minutes.
 - **Payment amounts** must be positive whole paise, otherwise 400; a wrong total returns 422.
 - **Webhook tolerance** is 300 seconds. A replayed event returns 409 `EVENT_REPLAYED`.

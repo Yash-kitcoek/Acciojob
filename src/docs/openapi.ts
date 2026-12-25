@@ -278,13 +278,13 @@ export const openapi = {
         tags: ['Riders'],
         summary: 'Send a location ping, every 5 seconds',
         description:
-          'A rider silent for 60 seconds is offline and gets no offers. `accepted` is false, and nothing changes, when a newer position is stored or this one is 60 seconds old.',
+          'A rider silent for 60 seconds is offline and gets no offers. The server clock decides: the 60 seconds count from when the position was taken, but never from later than its arrival. `accepted` is false, and nothing changes, when a newer position is stored or this one is 60 seconds old.',
         parameters: [pathParam('id')],
         ...body(
           object({
             lat: { type: 'number', example: 18.5204 },
             lng: { type: 'number', example: 73.8567 },
-            timestamp: { oneOf: [{ type: 'string', format: 'date-time' }, { type: 'number' }], description: 'ISO 8601 or Unix time; server time when absent' },
+            timestamp: { oneOf: [{ type: 'string', format: 'date-time' }, { type: 'number' }], description: 'Optional: when the phone took the position, as ISO 8601 with a time zone or Unix time in seconds or milliseconds. Without it, the server time of arrival is used' },
           }, ['timestamp'])
         ),
         ...responses(200, 'Received', object({ accepted: { type: 'boolean' }, received_at: string }), [400, 401, 403, 404, 429]),
