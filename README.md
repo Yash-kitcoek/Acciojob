@@ -370,10 +370,17 @@ With a lighter load of 40 orders in 42 seconds and 20 riders, an earlier build o
 
 ## AI usage log
 
-Claude Code (Anthropic) wrote nearly all of the code, tests and documents. Kiro AI made the first scaffold. Yash, the
-author, chose the problem, gave the requirements and audits, made the decisions named below, ran the deployment and
-accounts, and reviewed the main files: offers, orders, payments and rider location. The other files were tested but
-not reviewed line by line. Commits written with Claude Code say so.
+**What Yash did.** Set the requirements and priorities, ran several rounds of audits, and made the engineering decisions: a
+strict 60-second offline rule with no exception for open offers, nearest rider before route batching, no surge pricing,
+public delay totals, and staying on the free plan with its limits stated openly. Ran the accounts, secrets and deployment
+(Render, MongoDB Atlas, Gemini), and reviewed offers, orders, payments and rider location. The other files were tested but
+not reviewed line by line.
+
+**What AI did.** Kiro AI made the first scaffold, most of which was replaced later. Claude Code (Anthropic) wrote most of the
+code, tests and documents to those requirements, and did the debugging, edge cases and load tests. Commits written with
+Claude Code say so.
+
+**How it was checked.** 170 automated tests, race tests among them, a 300-order simulator, and scripted checks on the live site.
 
 | Date | Asked for | What the AI made | Accepted, rejected or corrected | How it was tested |
 |---|---|---|---|---|
