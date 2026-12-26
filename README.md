@@ -1,17 +1,60 @@
 # Tomato Live
 
-Backend for a food delivery service handling 50,000 orders a day in one city. When food is ready,
-the nearest available rider is offered the order and has 30 seconds to accept. No order goes to two
-riders, no rider carries more than they can, and customers follow the delivery live.
+[![CI](https://github.com/Yash-kitcoek/Acciojob/actions/workflows/ci.yml/badge.svg)](https://github.com/Yash-kitcoek/Acciojob/actions/workflows/ci.yml)
 
-- **Live site**: https://tomato-live-dispatch.onrender.com
-- **API docs**: https://tomato-live-dispatch.onrender.com/docs
-- **Design**: [ARCHITECTURE.md](./ARCHITECTURE.md)
-- **Requirements and status**: [SPEC.md](./SPEC.md)
+Order dispatch and live tracking backend for a food delivery service with 50,000 orders a day in one city.
+When food is ready, the nearest available rider is offered the order and has 30 seconds to accept. No order goes
+to two riders, no rider carries more than they can, and customers follow the delivery live with an ETA.
 
-On the site you play every part: place an order, pay, mark it ready, accept it as the rider or let
-the offer time out, and follow the delivery. No login is needed. On the free hosting plan, the first
-visit after 15 idle minutes takes about a minute.
+Built for India AI Open, Round 2, Software Engineer (Backend), Build.
+
+| | |
+|---|---|
+| Live site | https://tomato-live-dispatch.onrender.com (free plan: the first visit after 15 idle minutes takes about a minute) |
+| API docs (OpenAPI) | https://tomato-live-dispatch.onrender.com/docs |
+| Operations page | https://tomato-live-dispatch.onrender.com/ops.html |
+| Design, data model, trade-offs | [ARCHITECTURE.md](./ARCHITECTURE.md) |
+| Every requirement with its code and test | [SPEC.md](./SPEC.md) |
+
+**Contents**: [See it in two minutes](#see-it-in-two-minutes) · [Feature status](#feature-status) ·
+[How it works](#how-it-works) · [Three hard questions](#three-hard-questions) · [API](#api) ·
+[Test logins](#test-logins) · [Try the API](#try-the-api) · [Setup](#setup) · [Tests](#tests) ·
+[Load results](#load-results) · [AI usage log](#ai-usage-log) · [Known limitations](#known-limitations) ·
+[What comes next](#what-comes-next)
+
+## See it in two minutes
+
+Open the [live site](https://tomato-live-dispatch.onrender.com). No login is needed; you play every part.
+
+1. Place an order, pay for it and mark it ready. The nearest rider gets an offer.
+2. Do nothing for 30 seconds: the offer expires and the next rider is asked. Or accept it.
+3. Watch the rider move and the ETA change until the order is delivered.
+4. Ask "Where is my order?" and "Why is it late?".
+5. Press **Run the race test**, which tries to get one order accepted more than once.
+
+## Feature status
+
+| ID | Requirement | Status | Main code in `src/` | Tests in `tests/` |
+|---|---|---|---|---|
+| M1 | JWT roles (customer, restaurant, rider, admin), validation, one error format | Done | `middleware/` | `authorization`, `docs` |
+| M2 | Order state machine with cancellation rules, idempotent creation | Done | `modules/orders/` | `orders` |
+| M3 | Rider pings stored efficiently, offline after 60 silent seconds | Done | `modules/riders/` | `riders` |
+| M4 | Queue-driven dispatch to the nearest rider, 30-second offers, safe in parallel | Done; the full load fails on the free hosting plan, see [Load results](#load-results) | `modules/dispatch/`, `events/` | `dispatch`, `offers`, `redis-outage` |
+| M5 | Live tracking over Server-Sent Events, with an ETA that updates | Done | `modules/tracking/` | `tracking` |
+| M6 | Signed payment webhook, forged and replayed events refused | Done | `modules/payments/` | `payments` |
+| M7 | AI support through tool calls, delay reasons for operations | Done | `modules/support/`, `modules/ops/` | `support`, `delay-reasons` |
+| G1 | Integration tests for dispatch races | Done | | `concurrency/offers` |
+| G2 | Simulator: 200 orders and 100 moving riders | Done | `scripts/simulate.ts` | |
+| Bonus | Rate limiting | Done, working live | `middleware/rate-limit.ts` | `limits` |
+| Bonus | Batching two orders on one route | Built but disabled | `modules/dispatch/batching.ts` | `batching` |
+| Bonus | Surge-aware assignment | Not built | | |
+
+Beyond the brief: an audit trail that explains why each rider was asked or passed over, live offer notifications for
+riders, an operations page, and a check that every reserved slot adds up.
+
+**Batching**: the optional route-batching implementation is retained in the repository but disabled in the evaluation
+configuration. The submitted dispatch configuration prioritises strict nearest-eligible-rider selection. Mandatory
+dispatch correctness takes priority over optional route optimisation.
 
 ## How it works
 
@@ -28,48 +71,54 @@ flowchart LR
   API -->|lookups| AI[AI provider]
 ```
 
-TypeScript, Node.js 22, Express, MongoDB (replica set), Redis with BullMQ, Zod, Vitest, Docker, GitHub Actions, Render.
+**Stack**: TypeScript, Node.js 22, Express, MongoDB (replica set), Redis with BullMQ, Zod, Vitest, Docker, GitHub
+Actions, Render.
 
-- **Roles**: customer, restaurant, rider and admin, from a signed JWT. Each sees and changes only its own orders.
-- **Order**: `PLACED` > `ACCEPTED` (verified payment only) > `READY` > `PICKED_UP` > `DELIVERED`. Customers may cancel
-  before `READY`, restaurants before pickup. Any other move returns 409.
-- **Idempotency**: `Idempotency-Key` is required. The key and the order are saved in one transaction, so a repeated request
-  returns the first order; the same key with another body returns 409.
-- **Payment**: the webhook checks an HMAC-SHA256 over the exact bytes received and a timestamp at most 5 minutes old. Each event
-  id counts once, and the amount must match the order.
-- **Who gets the offer**: the nearest rider within 3 km (growing to 10 km) who is online, sent a position less than 60
-  seconds old, has a free slot and was not asked before. The reservation checks all of this again in its transaction.
-- **30 seconds**: after that an accept returns 409, the slot is freed and the next rider is asked. The deadline is in the
-  database and is compared with the server's clock.
-- **No double assignment**: unique indexes allow one open offer and one assignment per order. Creating an offer takes the
-  rider's slot, so open offers count towards the limit.
-- **Tracking**: Server-Sent Events carry the complete state after every change. The ETA is straight-line distance at
-  20 km/h plus 3 minutes.
-- **AI support**: the AI looks up the order with four read-only tools and picks facts; the server writes the sentences. It
-  cannot invent a status. Without a provider, answers come from the same records. The workflow has two stages of one
-  request each, and each may retry once after a 5xx, so a question costs two provider requests normally and four at most.
-- **Delay reasons**: fixed rules over recorded data. [/ops.html](https://tomato-live-dispatch.onrender.com/ops.html)
-  shows how many unfinished orders each reason holds up.
+One order, step by step:
 
-## Features
+1. **Create.** The customer sends the order with an `Idempotency-Key`. The key and the order are saved in one
+   transaction, so a repeated request returns the first order. The same key with another body returns 409.
+2. **Pay.** The webhook checks an HMAC-SHA256 over the exact bytes received and a timestamp at most 5 minutes old. Each event
+   id counts once and the amount must match. Only this can move an order to `ACCEPTED`.
+3. **Ready.** The restaurant marks the food ready. In the same transaction the server saves the wish "find a rider"
+   (the outbox), so neither can be lost without the other. The request ends here; dispatch never runs inside it.
+4. **Offer.** A worker takes the job from the queue and finds the nearest rider within 3 km, growing to 10 km, who is
+   online, sent a position less than 60 seconds old, has a free slot and was not asked before. It reserves the slot and
+   creates the offer in one transaction, which checks the rider again.
+5. **Accept or expire.** After 30 seconds an accept returns 409, the slot is freed and the next rider is asked.
+6. **Track.** The customer's open connection gets the complete state after every change: status, rider position and ETA.
+   The ETA is straight-line distance at 20 km/h plus 3 minutes.
 
-| Feature | Status |
-|---|---|
-| JWT auth, roles, object-level ownership, one error format, request ids | Implemented and tested |
-| Order state machine, required `Idempotency-Key` | Implemented and tested |
-| Signed payment webhook, replay-safe | Implemented and tested |
-| Rider location, offline 60 seconds after the last position | Implemented and tested |
-| Queue-driven dispatch with 30-second offers | Implemented and tested |
-| Live tracking (SSE) with ETA | Implemented and tested |
-| AI support: the AI chooses facts, the server writes them; delay classification | Implemented and tested |
-| OpenAPI at `/docs`, evaluation hook, simulator | Implemented and tested |
-| Dispatch audit trail: why each rider was offered an order or passed over | Implemented and tested |
-| Rate limits (bonus) | Implemented and tested |
-| Rider offer notifications (SSE) | Implemented and tested |
-| Operations page and metrics: delay reasons, dispatch times, a check that every reserved slot adds up | Implemented and tested |
-| Full 300-order load | Passed locally, also with 0.5 CPU. Failed on the live free plan, see [Live Render benchmark](#live-render-benchmark) |
-| Batching two orders on one route to one rider (bonus) | Optional route-batching implementation is retained in the repository but disabled in the evaluation configuration. The submitted dispatch configuration prioritises strict nearest-eligible-rider selection. Mandatory dispatch correctness takes priority over optional route optimisation |
-| Surge-aware assignment (bonus) | Not implemented |
+```text
+PLACED > ACCEPTED > READY > PICKED_UP > DELIVERED
+   customers may cancel before READY, restaurants before PICKED_UP; any other move returns 409
+```
+
+**AI support.** The AI looks up the order with four read-only tools (`get_order_details`, `get_order_tracking`,
+`get_dispatch_status`, `classify_delay_reason`) and then picks facts from a fixed list. The server writes the sentences from
+the database, so the AI cannot invent a status. If the AI is not available, the server picks the facts itself and the answer says
+`"source": "recorded_data"` instead of `"ai"`. The workflow has two stages of one request each, and each may retry once
+after a 5xx, so a question costs two provider requests normally and four at most.
+
+**Delay reasons** come from fixed rules over recorded data, never from the AI. The operations page shows how many
+unfinished orders each reason holds up.
+
+## Three hard questions
+
+**How is double assignment prevented?** By the database, not by hoping that workers take turns. A unique index allows one open offer
+per order and another allows one assignment per order. An accept changes the offer, the order and the assignment in one
+transaction, so of 50 accepts at once, one wins. Capacity works the same way: creating an offer takes a slot with one conditional
+update that cannot go below zero, so open offers count towards the limit.
+Code: [offer.service.ts](./src/modules/dispatch/offer.service.ts). Proof: [offers.test.ts](./tests/concurrency/offers.test.ts).
+
+**What if a rider accepts after the timeout?** The deadline is stored in the database and compared with the server's
+clock, so a late accept gets 409 `OFFER_EXPIRED` even if the expiry job has not run yet. The slot is given back once and
+the order goes to the next rider, never back to the first. A restart loses no deadline, because there are no timers in memory.
+
+**How do location writes scale?** Each ping overwrites one small document and no history is kept, so data does not grow
+with pings. 100 riders make 20 writes a second; 10,000 would make 2,000 (calculated, not measured). Position,
+freshness and free slots live in one document, so search and reservation cannot disagree. The next steps would be batched writes, sharding by city, then
+Redis GEO for the search only. More in [ARCHITECTURE.md](./ARCHITECTURE.md#locations).
 
 ## API
 
@@ -99,68 +148,99 @@ Beyond the brief:
 An admin may use every order and rider route. Bodies and responses are in `/docs`. Errors always
 look like `{ "error": { "message": "...", "code": "..." } }`.
 
-### Try it
+### Test logins
 
-Test users come from the evaluation hook, which returns ids and tokens:
+There are no passwords. Every user is a signed token (JWT), valid for 24 hours, sent as `Authorization: Bearer <token>`.
+
+| You need | Get it from |
+|---|---|
+| Customers, restaurants, riders | `POST /api/eval/actors`, open on the live site. Riders start online near the given point |
+| To click instead of calling the API | The [live site](https://tomato-live-dispatch.onrender.com), which logs you in by itself |
+| Admin | `npm run generate-tokens`, on your own installation only. No public route hands out admin tokens |
+
+### Try the API
+
+These commands play one order from start to finish. Run them in one Bash terminal with Node.js installed.
+`PAYMENT_WEBHOOK_SECRET` must be the server's value; for the live site it is the test secret from the brief.
+Open the live site in a browser first, because the free plan needs about a minute to wake up.
+
+Test users:
 
 ```bash
-BASE=http://localhost:4000
-curl -s -X POST $BASE/api/eval/actors -H 'Content-Type: application/json' -d '{
-  "riders": 10, "restaurants": 2, "customers": 5,
-  "near": { "lat": 18.5204, "lng": 73.8567 }, "rider_capacity": 2 }'
+export BASE=https://tomato-live-dispatch.onrender.com   # or http://localhost:4000
+json() { node -pe "JSON.parse(require('fs').readFileSync(0)).$1"; }
+
+ACTORS=$(curl -s -X POST $BASE/api/eval/actors -H 'Content-Type: application/json' -d '{
+  "riders": 1, "restaurants": 1, "customers": 1,
+  "near": { "lat": 18.5204, "lng": 73.8567 }, "rider_capacity": 2 }')
+CUSTOMER=$(echo "$ACTORS" | json 'customers[0].token')
+RESTAURANT=$(echo "$ACTORS" | json 'restaurants[0].token')
+RESTAURANT_ID=$(echo "$ACTORS" | json 'restaurants[0].id')
+RIDER=$(echo "$ACTORS" | json 'riders[0].token')
+RIDER_ID=$(echo "$ACTORS" | json 'riders[0].id')
 ```
 
-Place an order with a customer token. Prices are integer paise and the server adds up the total:
+Place an order. Prices are integer paise and the server adds up the total:
 
 ```bash
-curl -s -X POST $BASE/api/orders -H "Authorization: Bearer $CUSTOMER" \
-  -H 'Content-Type: application/json' -H 'Idempotency-Key: order-1' -d '{
+ORDER_ID=$(curl -s -X POST $BASE/api/orders -H "Authorization: Bearer $CUSTOMER" \
+  -H 'Content-Type: application/json' -H "Idempotency-Key: order-$(date +%s)" -d '{
   "restaurant_id": "'$RESTAURANT_ID'",
   "items": [{ "name": "Paneer thali", "quantity": 2, "price": 24900 }],
-  "delivery_location": { "lat": 18.53, "lng": 73.87 } }'
+  "delivery_location": { "lat": 18.53, "lng": 73.87 } }' | json id)
 ```
 
 Pay with a signed webhook. The signature is HMAC-SHA256 of `<t>.<raw body>`:
 
 ```bash
-BODY='{"id":"evt-1","type":"payment.succeeded","data":{"order_id":"'$ORDER_ID'","amount":49800}}'
+BODY='{"id":"evt-'$ORDER_ID'","type":"payment.succeeded","data":{"order_id":"'$ORDER_ID'","amount":49800}}'
 T=$(date +%s)
 SIG=$(printf '%s.%s' "$T" "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | sed 's/^.* //')
 curl -s -X POST $BASE/api/payments/webhook -H 'Content-Type: application/json' \
   -H "X-Signature: t=$T,v1=$SIG" -d "$BODY"
 ```
 
-`npm run sign-webhook -- <order id> <amount>` prints the same kind of signed command.
-
-Follow it live, then mark it ready with the restaurant token:
+Send the rider's position, mark the food ready, then read and accept the offer:
 
 ```bash
-curl -N $BASE/api/orders/$ORDER_ID/track -H "Authorization: Bearer $CUSTOMER"
+curl -s -X POST $BASE/api/riders/$RIDER_ID/location -H "Authorization: Bearer $RIDER" \
+  -H 'Content-Type: application/json' -d '{ "lat": 18.5204, "lng": 73.8567 }'
 curl -s -X POST $BASE/api/orders/$ORDER_ID/status -H "Authorization: Bearer $RESTAURANT" \
   -H 'Content-Type: application/json' -d '{ "status": "READY" }'
+sleep 5   # the worker finds the rider in the background
+OFFER_ID=$(curl -s $BASE/api/riders/$RIDER_ID/offers -H "Authorization: Bearer $RIDER" | json 'offers[0].offer_id')
+curl -s -X POST $BASE/api/riders/$RIDER_ID/offers/$OFFER_ID/accept -H "Authorization: Bearer $RIDER"
 ```
 
-## Run it locally
+Ask the AI, then follow the order live (stop with Ctrl+C):
 
-Needs Node.js 22.12 or later and Docker, which provides MongoDB as a replica set (required for
-transactions) and Redis.
+```bash
+curl -s -X POST $BASE/api/support/ask -H "Authorization: Bearer $CUSTOMER" \
+  -H 'Content-Type: application/json' -d '{ "order_id": "'$ORDER_ID'", "question": "Where is my order?" }'
+curl -N $BASE/api/orders/$ORDER_ID/track -H "Authorization: Bearer $CUSTOMER"
+```
+
+## Setup
+
+You need Git, Node.js 22.12 or later and Docker. Docker provides MongoDB as a replica set, which transactions
+require, and Redis.
 
 ```bash
 git clone https://github.com/Yash-kitcoek/Acciojob.git && cd Acciojob
 npm install
 docker compose up -d
-cp .env.example .env     # then set JWT_SECRET and PAYMENT_WEBHOOK_SECRET
+cp .env.example .env
 ```
 
-Run the three processes in separate terminals: `npm run dev:api`, `npm run dev:worker` and
-`npm run dev:publisher`. Or set `DEMO_MODE=true` and `ENABLE_EVAL_ACTORS=true` in `.env` and run all of
-them, with the demo site, on http://localhost:4000:
+In `.env`, set `JWT_SECRET` (at least 32 characters) and `PAYMENT_WEBHOOK_SECRET` (at least 16). For the demo site and test users, also set
+`DEMO_MODE=true` and `ENABLE_EVAL_ACTORS=true`. Then start everything on http://localhost:4000:
 
 ```bash
 npm run build && npm start
 ```
 
-In production each process can also run alone: `npm run start:api`, `start:worker` and `start:publisher`.
+For development, run the three processes in separate terminals: `npm run dev:api`, `npm run dev:worker` and
+`npm run dev:publisher`. In production each can also run alone: `npm run start:api`, `start:worker` and `start:publisher`.
 
 [.env.example](./.env.example) lists every setting with placeholders. The important ones:
 
@@ -198,7 +278,7 @@ order got its offer 1.5 seconds after Redis came back.
 GitHub Actions runs the same checks on every push from a clean install, and scans the whole Git history
 for secrets with Gitleaks.
 
-### Simulation
+## Load results
 
 `npm run simulate -- [orders] [riders] [seconds]` plays a rush hour over the public API and checks
 from the outside that nothing is assigned twice. Riders accept every offer twice at once and ignore
@@ -304,7 +384,7 @@ not reviewed line by line. Commits written with Claude Code say so.
 | 23 Dec | Audits for bugs and missing cases | About 25 fixes, among them: a seed script that deleted data, orders forgotten after an hour, old positions that brought riders back online, slots that could leak | Accepted. Claude Code first let a silent rider still accept an offer; the author asked for the strict 60-second rule | A failing test first for most fixes, a real Redis outage |
 | 23 Dec | Bonus: two orders on one route | Batching, asking a rider up to 500 m farther than the nearest | Built and tested, then **switched off by the author**, because the brief asks for the nearest rider | Tests with it on and off, simulation |
 | 24 Dec | Delay reasons for operations, settings, documents | The breakdown on the operations page, the settings report, this log | Accepted. The author decided that the totals are public like the rest of that page | Tests, simulation, live check |
-| 24 to 25 Dec | AI answers fell back on the live site; a last review of code and documents | At most two AI stages, one retry after a 5xx, more tests, corrected documents | The first fix, also retrying after a 429, was **replaced** the same day: a live burst showed that the limit lasts longer than the retry. The review asked to fix the API document's `timestamp`, which was already optional; it only got a test | Failing tests first, live questions before and after |
+| 24 to 26 Dec | AI answers fell back on the live site; a last review of code and documents; a README for judges | At most two AI stages, one retry after a 5xx, more tests, corrected documents, this README | The first fix, also retrying after a 429, was **replaced** the same day: a live burst showed that the limit lasts longer than the retry. The review asked to fix the API document's `timestamp`, which was already optional; it only got a test | Failing tests first, live questions before and after |
 
 One mistake is visible in the history: Claude Code pushed `449a474` with a failing test and fixed the test in the next
 commit.
@@ -319,6 +399,27 @@ commit.
 - A phone whose clock is over 60 seconds slow counts as offline, unless it sends no timestamp. The server cannot tell it from an old position.
 - The live site on the free plan cannot handle the full load, see [Known performance limitations](#known-performance-limitations).
 - There is no login; tokens come from the evaluation hook, the demo site or the token script.
+
+## What comes next
+
+1. Run the full load on a host with at least 0.5 CPU and record the result.
+2. Work out the ETA from roads instead of straight lines.
+3. Test a sustained load instead of a two-minute burst.
+4. Real accounts with login, and push notifications to riders' phones.
+
+## Project layout
+
+```text
+src/
+  server.ts, worker.ts, all.ts   the API, the dispatch worker, and all processes together
+  middleware/                    login, validation, rate limits, errors
+  events/                        outbox and its publisher
+  modules/                       orders, payments, riders, dispatch, tracking, support, ops, evaluation, demo
+  docs/openapi.ts                the API document
+scripts/                         simulator, seed, tokens, settings check
+tests/                           integration and race tests
+docs/results/                    raw output of the load runs
+```
 
 ## Author
 

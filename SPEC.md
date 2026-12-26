@@ -37,7 +37,7 @@ covered by an automated test.
 
 ## Simulation
 
-Method and results, including CPU limits and the live site: [README.md](./README.md#simulation).
+Method and results, including CPU limits and the live site: [README.md](./README.md#load-results).
 
 ## Implementation choices
 
